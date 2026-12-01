@@ -15,6 +15,7 @@
  */
 package org.rumbledb.runtime.misc;
 
+import java.time.ZoneOffset;
 import java.util.Arrays;
 
 import org.rumbledb.api.Item;
@@ -40,6 +41,11 @@ public final class AtomicValueComparison {
     }
 
     public static boolean equal(Item left, Item right, String collationUri, ExceptionMetadata metadata) {
+        return equal(left, right, collationUri, metadata, null);
+    }
+
+    public static boolean equal(
+            Item left, Item right, String collationUri, ExceptionMetadata metadata, ZoneOffset implicitTimezone) {
         if (left == right) {
             return true;
         }
@@ -51,7 +57,7 @@ public final class AtomicValueComparison {
                             left.getStringValue(), right.getStringValue(), collationUri, metadata)
                     == 0;
         }
-        return AtomicDeepEqual.deepEqual(left, right);
+        return AtomicDeepEqual.deepEqual(left, right, null, metadata, implicitTimezone);
     }
 
     /**

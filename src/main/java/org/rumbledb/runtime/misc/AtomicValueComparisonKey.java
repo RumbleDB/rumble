@@ -16,10 +16,13 @@
 package org.rumbledb.runtime.misc;
 
 import java.io.Serializable;
+import java.time.ZoneOffset;
+import java.util.Objects;
 
 import lombok.Getter;
 
 import org.rumbledb.api.Item;
+import org.rumbledb.context.Name;
 import org.rumbledb.exceptions.ExceptionMetadata;
 
 /**
@@ -33,10 +36,13 @@ public final class AtomicValueComparisonKey implements Serializable {
     private final Item item;
 
     private final Item comparisonItem;
+    private final ZoneOffset implicitTimezone;
 
-    public AtomicValueComparisonKey(Item item, String collationUri, ExceptionMetadata exceptionMetadata) {
+    public AtomicValueComparisonKey(
+            Item item, String collationUri, ExceptionMetadata exceptionMetadata, ZoneOffset implicitTimezone) {
         this.item = item;
         this.comparisonItem = CollationSupport.normalizeItemForCollation(item, collationUri, exceptionMetadata);
+        this.implicitTimezone = implicitTimezone;
     }
 
     @Override
@@ -45,7 +51,13 @@ public final class AtomicValueComparisonKey implements Serializable {
             return true;
         }
         return other instanceof AtomicValueComparisonKey otherKey
-                && AtomicValueComparison.equal(this.comparisonItem, otherKey.comparisonItem);
+                && Objects.equals(this.implicitTimezone, otherKey.implicitTimezone)
+                && AtomicValueComparison.equal(
+                        this.comparisonItem,
+                        otherKey.comparisonItem,
+                        Name.DEFAULT_COLLATION_NS,
+                        ExceptionMetadata.EMPTY_METADATA,
+                        this.implicitTimezone);
     }
 
     @Override
