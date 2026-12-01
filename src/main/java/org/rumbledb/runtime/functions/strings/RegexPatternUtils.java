@@ -110,10 +110,8 @@ public final class RegexPatternUtils {
     }
 
     public static boolean containsMatch(CompiledRegex regex, String input) {
-        if (!regex.isQuote() && XPathBackreferenceMatcher.hasBackreference(regex.getEffectivePattern())) {
-            return XPathBackreferenceMatcher.containsMatch(regex.getPattern(), input);
-        }
-        return regex.getPattern().matcher(input).find();
+        XPathBackreferenceMatcher matcher = regex.backreferenceMatcher();
+        return matcher == null ? regex.getPattern().matcher(input).find() : matcher.find(input, 0) != null;
     }
 
     /** XPath's non-multiline '$' matches only the end, whereas Java also accepts a final line terminator. */
@@ -941,6 +939,12 @@ public final class RegexPatternUtils {
             this.pattern = pattern;
             this.quote = quote;
             this.effectivePattern = effectivePattern;
+        }
+
+        XPathBackreferenceMatcher backreferenceMatcher() {
+            return !this.quote && XPathBackreferenceMatcher.hasBackreference(this.effectivePattern)
+                    ? new XPathBackreferenceMatcher(this.pattern)
+                    : null;
         }
     }
 

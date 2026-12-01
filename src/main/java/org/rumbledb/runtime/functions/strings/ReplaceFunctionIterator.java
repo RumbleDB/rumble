@@ -59,10 +59,7 @@ public class ReplaceFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
         RegexPatternUtils.CompiledRegex compiledRegex = RegexPatternUtils.compileRegex(
                 pattern, flags, getMetadata(), getConfiguration().semantics().xsdVersion());
         Pattern compiledPattern = compiledRegex.getPattern();
-        XPathBackreferenceMatcher xpathMatcher = !compiledRegex.isQuote()
-                        && XPathBackreferenceMatcher.hasBackreference(compiledRegex.getEffectivePattern())
-                ? new XPathBackreferenceMatcher(compiledPattern)
-                : null;
+        XPathBackreferenceMatcher xpathMatcher = compiledRegex.backreferenceMatcher();
         if (RegexPatternUtils.matchesEmptyString(compiledPattern)
                 || (xpathMatcher != null && xpathMatcher.find("", 0) != null)) {
             throw emptyMatchError(compiledRegex);
