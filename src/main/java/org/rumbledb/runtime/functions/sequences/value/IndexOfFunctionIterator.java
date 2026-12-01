@@ -16,6 +16,7 @@
 package org.rumbledb.runtime.functions.sequences.value;
 
 import java.io.Serial;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import org.apache.spark.api.java.JavaRDD;
@@ -28,8 +29,9 @@ import org.rumbledb.exceptions.ExceptionMetadata;
 import org.rumbledb.items.ItemFactory;
 import org.rumbledb.runtime.cursor.AbstractLocalCursor;
 import org.rumbledb.runtime.cursor.Cursor;
-import org.rumbledb.runtime.misc.AtomicDeepEqual;
+import org.rumbledb.runtime.misc.AtomicValueComparison;
 import org.rumbledb.runtime.misc.CollationSupport;
+import org.rumbledb.runtime.misc.TimezoneSupport;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
 import org.rumbledb.runtime.plan.LocalRuntimePlan;
 import org.rumbledb.runtime.plan.RDDRuntimePlan;
@@ -64,18 +66,24 @@ public class IndexOfFunctionIterator extends ItemRuntimePlan implements LocalRun
     @Override
     public JavaRDD<Item> createNativeRDD(DynamicContext context) {
         String collation = resolveCollation(context);
+        ZoneOffset implicitTimezone = TimezoneSupport.xqueryImplicitTimezone(context, getRuntimeStaticContext());
         Item search = this.searchIterator.materializeFirstOrNull(context);
         boolean searchIsNaN = isItemNaN(search);
         ExceptionMetadata metadata = getMetadata();
 
         JavaRDD<Item> childRDD = this.sequenceIterator.getRDD(context);
         return childRDD.zipWithIndex()
-                .filter(item -> matches(item._1(), search, searchIsNaN, collation, metadata))
+                .filter(item -> matches(item._1(), search, searchIsNaN, collation, metadata, implicitTimezone))
                 .map(item -> ItemFactory.getInstance().createIntItem(item._2.intValue() + 1));
     }
 
     private static boolean matches(
-            Item item, Item search, boolean searchIsNaN, String collation, ExceptionMetadata metadata) {
+            Item item,
+            Item search,
+            boolean searchIsNaN,
+            String collation,
+            ExceptionMetadata metadata,
+            ZoneOffset implicitTimezone) {
         if (!item.isAtomic()) {
             throw new CannotAtomizeException(
                     "Invalid args. index-of can't be performed with a non-atomic in the input sequence", metadata);
@@ -83,11 +91,7 @@ public class IndexOfFunctionIterator extends ItemRuntimePlan implements LocalRun
         if (search == null || searchIsNaN) {
             return false;
         }
-        if (CollationSupport.isStringCollationType(item) && CollationSupport.isStringCollationType(search)) {
-            return CollationSupport.compareStrings(item.getStringValue(), search.getStringValue(), collation, metadata)
-                    == 0;
-        }
-        return AtomicDeepEqual.deepEqual(item, search);
+        return AtomicValueComparison.equal(item, search, collation, metadata, implicitTimezone);
     }
 
     private static boolean isItemNaN(Item item) {
@@ -97,6 +101,7 @@ public class IndexOfFunctionIterator extends ItemRuntimePlan implements LocalRun
     private final class IndexOfLocalCursor extends AbstractLocalCursor<Item> {
 
         private final DynamicContext context;
+        private final ZoneOffset implicitTimezone;
         private Cursor<Item> sequenceCursor;
         private Item search;
         private boolean searchIsNaN;
@@ -107,6 +112,8 @@ public class IndexOfFunctionIterator extends ItemRuntimePlan implements LocalRun
         private IndexOfLocalCursor(DynamicContext context) {
             super(IndexOfFunctionIterator.this.getMetadata());
             this.context = context;
+            this.implicitTimezone =
+                    TimezoneSupport.xqueryImplicitTimezone(context, IndexOfFunctionIterator.this.getRuntimeStaticContext());
         }
 
         @Override
@@ -124,7 +131,8 @@ public class IndexOfFunctionIterator extends ItemRuntimePlan implements LocalRun
             while (this.sequenceCursor.hasNext()) {
                 Item item = this.sequenceCursor.next();
                 this.index++;
-                if (matches(item, this.search, this.searchIsNaN, this.collation, getMetadata())) {
+                if (matches(
+                        item, this.search, this.searchIsNaN, this.collation, getMetadata(), this.implicitTimezone)) {
                     this.nextResult = ItemFactory.getInstance().createIntItem(this.index);
                     return;
                 }

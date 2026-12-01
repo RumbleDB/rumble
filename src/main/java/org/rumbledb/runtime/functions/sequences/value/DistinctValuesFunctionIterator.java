@@ -16,6 +16,7 @@
 package org.rumbledb.runtime.functions.sequences.value;
 
 import java.io.Serial;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -35,6 +36,7 @@ import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.misc.AtomicValueComparison;
 import org.rumbledb.runtime.misc.AtomicValueComparisonKey;
 import org.rumbledb.runtime.misc.CollationSupport;
+import org.rumbledb.runtime.misc.TimezoneSupport;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
 import org.rumbledb.runtime.plan.LocalRuntimePlan;
@@ -73,9 +75,11 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
     public JavaRDD<Item> createNativeRDD(DynamicContext dynamicContext) {
         String collation = CollationSupport.resolveCollationArgument(
                 getCollationPlan(), dynamicContext, getRuntimeStaticContext(), getMetadata());
+        ZoneOffset implicitTimezone = TimezoneSupport.xqueryImplicitTimezone(dynamicContext, getRuntimeStaticContext());
+        ExceptionMetadata metadata = getMetadata();
         JavaRDD<Item> childRDD = this.sequenceIterator.getRDD(dynamicContext);
         return childRDD.map(item -> new AtomicValueComparisonKey(
-                        item, collation, this.getRuntimeStaticContext().getMetadata()))
+                        item, collation, metadata, implicitTimezone))
                 .distinct()
                 .map(AtomicValueComparisonKey::getItem);
     }
@@ -109,6 +113,7 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
         private final DynamicContext context;
         private final RuntimeStaticContext staticContext;
         private final ExceptionMetadata metadata;
+        private final ZoneOffset implicitTimezone;
         private final List<Item> seen = new ArrayList<>();
         private Cursor<Item> sequenceCursor;
         private Item nextResult;
@@ -126,6 +131,7 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
             this.context = context;
             this.staticContext = staticContext;
             this.metadata = metadata;
+            this.implicitTimezone = TimezoneSupport.xqueryImplicitTimezone(context, staticContext);
         }
 
         @Override
@@ -150,7 +156,8 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
 
         private boolean containsEquivalentValue(Item candidate) {
             for (Item previous : this.seen) {
-                if (AtomicValueComparison.equal(previous, candidate, this.activeCollation, this.metadata)) {
+                if (AtomicValueComparison.equal(
+                        previous, candidate, this.activeCollation, this.metadata, this.implicitTimezone)) {
                     return true;
                 }
             }

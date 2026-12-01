@@ -18,6 +18,7 @@ package org.rumbledb.runtime.functions.strings;
 import java.io.Serial;
 import java.util.List;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
@@ -32,6 +33,7 @@ public class ReplaceFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
 
     @Serial
     private static final long serialVersionUID = 1L;
+    private static final Pattern REPLACEMENT_TOKEN = Pattern.compile("\\\\(.)|\\$([0-9]+)");
 
     public ReplaceFunctionIterator(List<ItemRuntimePlan> arguments, RuntimeStaticContext staticContext) {
         super(arguments, staticContext);
@@ -55,9 +57,14 @@ public class ReplaceFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
         }
         RegexPatternUtils.CompiledRegex compiledRegex = RegexPatternUtils.compileRegex(
                 pattern, flags, getMetadata(), getConfiguration().semantics().xsdVersion());
-        if (RegexPatternUtils.matchesEmptyString(compiledRegex.getPattern())) {
-            throw new MatchesEmptyStringException(
-                    "'" + compiledRegex.getEffectivePattern() + "' matches empty string", getMetadata());
+        Pattern compiledPattern = compiledRegex.getPattern();
+        XPathBackreferenceMatcher xpathMatcher = !compiledRegex.isQuote()
+                && XPathBackreferenceMatcher.hasBackreference(compiledRegex.getEffectivePattern())
+                        ? new XPathBackreferenceMatcher(compiledPattern)
+                        : null;
+        if (RegexPatternUtils.matchesEmptyString(compiledPattern)
+                || (xpathMatcher != null && xpathMatcher.find("", 0) != null)) {
+            throw emptyMatchError(compiledRegex);
         }
 
         Item replacementStringItem = this.getChild(2).materializeFirstOrNull(context);
@@ -70,11 +77,49 @@ public class ReplaceFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
             input = stringItem.getStringValue();
         }
 
-        Matcher matcher = compiledRegex.getPattern().matcher(input);
+        Matcher matcher = compiledPattern.matcher(input);
         String javaReplacement = compiledRegex.isQuote()
                 ? Matcher.quoteReplacement(replacement)
                 : translateReplacement(replacement, matcher.groupCount());
-        return ItemFactory.getInstance().createStringItem(matcher.replaceAll(javaReplacement));
+        String result = xpathMatcher == null
+                ? matcher.replaceAll(javaReplacement)
+                : replaceAllWithBackreferences(input, javaReplacement, xpathMatcher, compiledRegex);
+        return ItemFactory.getInstance().createStringItem(result);
+    }
+
+    private String replaceAllWithBackreferences(
+            String input,
+            String replacement,
+            XPathBackreferenceMatcher matcher,
+            RegexPatternUtils.CompiledRegex compiledRegex) {
+        StringBuilder result = new StringBuilder(input.length());
+        Matcher tokens = REPLACEMENT_TOKEN.matcher(replacement);
+        int end = 0;
+        XPathBackreferenceMatcher.Match match;
+        while ((match = matcher.find(input, end)) != null) {
+            if (match.start() == match.end()) {
+                throw emptyMatchError(compiledRegex);
+            }
+            result.append(input, end, match.start());
+            int replacementOffset = 0;
+            tokens.reset();
+            while (tokens.find()) {
+                result.append(replacement, replacementOffset, tokens.start());
+                String value = tokens.group(1) != null ? tokens.group(1) : match.group(Integer.parseInt(tokens.group(2)));
+                if (value != null) {
+                    result.append(value);
+                }
+                replacementOffset = tokens.end();
+            }
+            result.append(replacement, replacementOffset, replacement.length());
+            end = match.end();
+        }
+        return result.append(input, end, input.length()).toString();
+    }
+
+    private MatchesEmptyStringException emptyMatchError(RegexPatternUtils.CompiledRegex regex) {
+        return new MatchesEmptyStringException(
+                "'" + regex.getEffectivePattern() + "' matches empty string", getMetadata());
     }
 
     private String translateReplacement(String replacement, int groupCount) {

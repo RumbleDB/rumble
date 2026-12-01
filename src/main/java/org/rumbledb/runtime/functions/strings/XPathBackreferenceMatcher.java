@@ -27,21 +27,40 @@ import java.util.regex.Pattern;
  * and captures inside a repeated group are reset on every entry to that group.
  */
 final class XPathBackreferenceMatcher {
-    private XPathBackreferenceMatcher() {}
+    private final Node root;
+    private final int captureCount;
+
+    XPathBackreferenceMatcher(Pattern pattern) {
+        Parser parser = new Parser(pattern.pattern());
+        this.root = parser.alternatives(pattern.flags());
+        this.captureCount = parser.nextGroup;
+    }
 
     static boolean containsMatch(Pattern pattern, String input) {
-        Parser parser = new Parser(pattern.pattern());
-        Node root = parser.alternatives(pattern.flags());
-        for (int start = 0; start <= input.length(); ) {
-            if (root.match(new State(input, start, new String[parser.nextGroup]), state -> true)) {
+        return new XPathBackreferenceMatcher(pattern).find(input, 0) != null;
+    }
+
+    Match find(String input, int fromIndex) {
+        State[] result = new State[1];
+        for (int start = fromIndex; start <= input.length(); ) {
+            if (this.root.match(new State(input, start, new String[this.captureCount]), state -> {
+                result[0] = state;
                 return true;
+            })) {
+                return new Match(input, start, result[0].position, result[0].captures);
             }
             if (start == input.length()) {
                 break;
             }
             start += Character.charCount(input.codePointAt(start));
         }
-        return false;
+        return null;
+    }
+
+    record Match(String input, int start, int end, String[] captures) {
+        String group(int number) {
+            return number == 0 ? this.input.substring(this.start, this.end) : this.captures[number];
+        }
     }
 
     static boolean hasBackreference(String pattern) {
@@ -83,14 +102,57 @@ final class XPathBackreferenceMatcher {
     }
 
     private static Node characterTest(String source, int flags) {
-        Pattern pattern = Pattern.compile(source, flags);
-        return (state, next) -> {
-            Matcher matcher = pattern.matcher(state.input)
+        return new CharacterTest(Pattern.compile(source, flags));
+    }
+
+    private record CharacterTest(Pattern pattern) implements Node {
+        private Matcher open(State state) {
+            return this.pattern.matcher(state.input)
                     .region(state.position, state.input.length())
                     .useTransparentBounds(true)
                     .useAnchoringBounds(false);
+        }
+
+        @Override
+        public boolean match(State state, Continuation next) {
+            Matcher matcher = open(state);
             return matcher.lookingAt() && next.accept(state.advance(matcher.end()));
-        };
+        }
+
+        // These atoms consume one codepoint or match an anchor without consuming input.
+        private boolean repeat(State state, int minimum, int maximum, boolean reluctant, Continuation next) {
+            Matcher matcher = open(state);
+            int position = state.position;
+            int count = 0;
+            while (count < maximum) {
+                if (reluctant && count >= minimum && next.accept(state.advance(position))) {
+                    return true;
+                }
+                if (!matcher.region(position, state.input.length()).lookingAt()) {
+                    return !reluctant && backtrack(state, minimum, count, position, next);
+                }
+                if (matcher.end() == position) {
+                    return next.accept(state.advance(position));
+                }
+                position = matcher.end();
+                count++;
+            }
+            return reluctant ? next.accept(state.advance(position)) : backtrack(state, minimum, count, position, next);
+        }
+
+        private static boolean backtrack(State state, int minimum, int count, int position, Continuation next) {
+            while (count >= minimum) {
+                if (next.accept(state.advance(position))) {
+                    return true;
+                }
+                if (count == minimum) {
+                    break;
+                }
+                position = state.input.offsetByCodePoints(position, -1);
+                count--;
+            }
+            return false;
+        }
     }
 
     private static Node reference(int group, int flags) {
@@ -98,6 +160,10 @@ final class XPathBackreferenceMatcher {
             String value = state.captures[group];
             if (value == null || value.isEmpty()) {
                 return next.accept(state);
+            }
+            if ((flags & Pattern.CASE_INSENSITIVE) == 0) {
+                return state.input.startsWith(value, state.position)
+                        && next.accept(state.advance(state.position + value.length()));
             }
             return characterTest(Pattern.quote(value), flags).match(state, next);
         };
@@ -119,6 +185,9 @@ final class XPathBackreferenceMatcher {
     }
 
     private static Node repeat(Node body, int minimum, int maximum, boolean reluctant) {
+        if (body instanceof CharacterTest characterTest) {
+            return (state, next) -> characterTest.repeat(state, minimum, maximum, reluctant, next);
+        }
         return (state, next) -> repeat(body, minimum, maximum, reluctant, 0, state, next);
     }
 

@@ -28,10 +28,15 @@ import org.rumbledb.exceptions.DuplicateJSONKeyException;
 import org.rumbledb.exceptions.ExceptionMetadata;
 import org.rumbledb.exceptions.OurBadException;
 import org.rumbledb.exceptions.UnexpectedTypeException;
+import org.rumbledb.expressions.ExecutionMode;
 import org.rumbledb.items.ItemFactory;
 import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
+import org.rumbledb.runtime.CommaExpressionIterator;
+import org.rumbledb.runtime.ConstantRuntimeIterator;
 import org.rumbledb.runtime.cursor.Cursor;
+import org.rumbledb.runtime.functions.FunctionCallArgumentConversion;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
+import org.rumbledb.types.SequenceType;
 
 /**
  * W3C XPath/XQuery {@code map:merge}:
@@ -111,17 +116,9 @@ public class MapMergeFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
                         "map:merge options argument must be exactly one map(*) [err:XPTY0004].", metadata);
             }
             Item optionsMap = optionsSeq.get(0);
-            // $OPTIONS?duplicates, fallback to \"use-first\".
             List<Item> duplicatesSeq = optionsMap.getSequenceByKey("duplicates");
-            if (duplicatesSeq != null && !duplicatesSeq.isEmpty()) {
-                Item d = duplicatesSeq.get(0);
-                if (!d.isString()) {
-                    // FOJS0005: invalid option value for a recognized key.
-                    throw new UnexpectedTypeException(
-                            "Invalid value for map:merge option duplicates (expected xs:string) [err:FOJS0005].",
-                            metadata);
-                }
-                String v = d.getStringValue();
+            if (duplicatesSeq != null) {
+                String v = convertDuplicatesOption(duplicatesSeq, context);
                 if ("use-first".equals(v)) {
                     policy = DuplicatePolicy.USE_FIRST;
                 } else if ("use-last".equals(v)) {
@@ -188,5 +185,21 @@ public class MapMergeFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
         return ItemFactory.getInstance()
                 .createMapItem(
                         keys, values, metadata, this.getRuntimeStaticContext().isQuerySideEffecting());
+    }
+
+    private String convertDuplicatesOption(List<Item> values, DynamicContext context) {
+        RuntimeStaticContext localContext = getRuntimeStaticContext().toBuilder()
+                .executionMode(ExecutionMode.LOCAL)
+                .staticType(SequenceType.createSequenceType("item*"))
+                .build();
+        ItemRuntimePlan suppliedValue = new CommaExpressionIterator(
+                values.stream().map(item -> new ConstantRuntimeIterator(item, localContext)).toList(), localContext);
+        return FunctionCallArgumentConversion.wrapArgument(
+                        suppliedValue,
+                        SequenceType.createSequenceType("string"),
+                        "Invalid value for map:merge option duplicates. ",
+                        localContext)
+                .materializeAtMostOne(context)
+                .getStringValue();
     }
 }

@@ -153,7 +153,8 @@ final class TemporalComponentRenderer {
             FormattingContext formattingContext,
             String pictureString,
             ExceptionMetadata metadata) {
-        int value = variableMarker.numericValue(dt, formattingContext, pictureString, metadata);
+        int value = applyYearMaximumWidthRule(
+                variableMarker.numericValue(dt, formattingContext, pictureString, metadata), variableMarker);
 
         NumericPicture pic = variableMarker.numericPicture;
 
@@ -172,14 +173,6 @@ final class TemporalComponentRenderer {
 
         String digits = Integer.toString(value);
 
-        if (variableMarker.appliesYearMaximumWidthRule()
-                && variableMarker.explicitNumeric
-                && variableMarker.maxWidth < 0
-                && pic.getActiveDigitCount() > 1
-                && digits.length() > pic.getActiveDigitCount()) {
-            digits = digits.substring(digits.length() - pic.getActiveDigitCount());
-        }
-
         int minWidth = variableMarker.explicitNumeric
                 ? Math.max(variableMarker.minWidth, pic.getMandatoryDigitCount())
                 : variableMarker.minWidth;
@@ -197,16 +190,21 @@ final class TemporalComponentRenderer {
     }
 
     private static int applyYearMaximumWidthRule(int value, VariableMarker variableMarker) {
-        if (variableMarker.appliesYearMaximumWidthRule() && variableMarker.maxWidth > 0) {
-            String digits = Integer.toString(Math.abs(value));
-
-            if (digits.length() > variableMarker.maxWidth) {
-                int reduced = Integer.parseInt(digits.substring(digits.length() - variableMarker.maxWidth));
-                return value < 0 ? -reduced : reduced;
-            }
+        if (!variableMarker.appliesYearMaximumWidthRule()) {
+            return value;
         }
-
-        return value;
+        int width = variableMarker.maxWidth;
+        NumericPicture picture = variableMarker.numericPicture;
+        if (width < 0 && picture != null && picture.getActiveDigitCount() > 1) {
+            width = picture.getActiveDigitCount();
+        }
+        String digits = Integer.toString(Math.abs(value));
+        if (width <= 0 || digits.length() <= width) {
+            return value;
+        }
+        // Reduce the year before padding so optional digits do not add leading zeros.
+        int reduced = Integer.parseInt(digits.substring(digits.length() - width));
+        return value < 0 ? -reduced : reduced;
     }
 
     private static String leftPad(String value, int width) {
