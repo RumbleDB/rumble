@@ -107,7 +107,8 @@ final class XPathBackreferenceMatcher {
 
     private record CharacterTest(Pattern pattern) implements Node {
         private Matcher open(State state) {
-            return this.pattern.matcher(state.input)
+            return this.pattern
+                    .matcher(state.input)
                     .region(state.position, state.input.length())
                     .useTransparentBounds(true)
                     .useAnchoringBounds(false);

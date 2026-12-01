@@ -33,6 +33,7 @@ public class ReplaceFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
 
     @Serial
     private static final long serialVersionUID = 1L;
+
     private static final Pattern REPLACEMENT_TOKEN = Pattern.compile("\\\\(.)|\\$([0-9]+)");
 
     public ReplaceFunctionIterator(List<ItemRuntimePlan> arguments, RuntimeStaticContext staticContext) {
@@ -59,9 +60,9 @@ public class ReplaceFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
                 pattern, flags, getMetadata(), getConfiguration().semantics().xsdVersion());
         Pattern compiledPattern = compiledRegex.getPattern();
         XPathBackreferenceMatcher xpathMatcher = !compiledRegex.isQuote()
-                && XPathBackreferenceMatcher.hasBackreference(compiledRegex.getEffectivePattern())
-                        ? new XPathBackreferenceMatcher(compiledPattern)
-                        : null;
+                        && XPathBackreferenceMatcher.hasBackreference(compiledRegex.getEffectivePattern())
+                ? new XPathBackreferenceMatcher(compiledPattern)
+                : null;
         if (RegexPatternUtils.matchesEmptyString(compiledPattern)
                 || (xpathMatcher != null && xpathMatcher.find("", 0) != null)) {
             throw emptyMatchError(compiledRegex);
@@ -105,7 +106,8 @@ public class ReplaceFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
             tokens.reset();
             while (tokens.find()) {
                 result.append(replacement, replacementOffset, tokens.start());
-                String value = tokens.group(1) != null ? tokens.group(1) : match.group(Integer.parseInt(tokens.group(2)));
+                String value =
+                        tokens.group(1) != null ? tokens.group(1) : match.group(Integer.parseInt(tokens.group(2)));
                 if (value != null) {
                     result.append(value);
                 }

@@ -112,8 +112,8 @@ public class IndexOfFunctionIterator extends ItemRuntimePlan implements LocalRun
         private IndexOfLocalCursor(DynamicContext context) {
             super(IndexOfFunctionIterator.this.getMetadata());
             this.context = context;
-            this.implicitTimezone =
-                    TimezoneSupport.xqueryImplicitTimezone(context, IndexOfFunctionIterator.this.getRuntimeStaticContext());
+            this.implicitTimezone = TimezoneSupport.xqueryImplicitTimezone(
+                    context, IndexOfFunctionIterator.this.getRuntimeStaticContext());
         }
 
         @Override

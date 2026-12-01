@@ -78,8 +78,7 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
         ZoneOffset implicitTimezone = TimezoneSupport.xqueryImplicitTimezone(dynamicContext, getRuntimeStaticContext());
         ExceptionMetadata metadata = getMetadata();
         JavaRDD<Item> childRDD = this.sequenceIterator.getRDD(dynamicContext);
-        return childRDD.map(item -> new AtomicValueComparisonKey(
-                        item, collation, metadata, implicitTimezone))
+        return childRDD.map(item -> new AtomicValueComparisonKey(item, collation, metadata, implicitTimezone))
                 .distinct()
                 .map(AtomicValueComparisonKey::getItem);
     }

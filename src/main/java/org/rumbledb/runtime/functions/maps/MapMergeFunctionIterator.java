@@ -193,7 +193,10 @@ public class MapMergeFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
                 .staticType(SequenceType.createSequenceType("item*"))
                 .build();
         ItemRuntimePlan suppliedValue = new CommaExpressionIterator(
-                values.stream().map(item -> new ConstantRuntimeIterator(item, localContext)).toList(), localContext);
+                values.stream()
+                        .map(item -> new ConstantRuntimeIterator(item, localContext))
+                        .toList(),
+                localContext);
         return FunctionCallArgumentConversion.wrapArgument(
                         suppliedValue,
                         SequenceType.createSequenceType("string"),
