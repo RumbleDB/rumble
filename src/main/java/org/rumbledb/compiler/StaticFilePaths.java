@@ -46,16 +46,37 @@ final class StaticFilePaths {
     // Binding identity keeps a local variable that shadows a global from inheriting its path.
     private final Map<InScopeVariable, VariableDeclaration> declarations = new IdentityHashMap<>();
 
+    /**
+     * Creates a resolver for one compilation using the external bindings supplied for that query.
+     *
+     * @param externalBindings bindings available before the query starts
+     */
     StaticFilePaths(ExternalBindings externalBindings) {
         this.externalBindings = externalBindings;
     }
 
+    /**
+     * Records an immutable global declaration under its lexical binding. Using the binding lets a later lookup
+     * distinguish the global from a local variable with the same name. Assignable declarations are skipped because
+     * their values can change during execution.
+     *
+     * @param declaration global variable that has been entered in the static context
+     * @param context static context holding the declaration's binding
+     */
     void register(VariableDeclaration declaration, StaticContext context) {
         if (!declaration.isAssignable()) {
             this.declarations.put(context.getInScopeVariable(declaration.getVariableName()), declaration);
         }
     }
 
+    /**
+     * Looks up the reference in its lexical scope and checks whether the bound global has a path known at compile
+     * time. A supplied external binding takes precedence over the literal default, and the resolved value must match
+     * the variable's declared sequence type.
+     *
+     * @param reference direct reference used as the file path
+     * @return the path, or an empty result if the effective value is unknown or has an incompatible type
+     */
     Optional<String> resolve(VariableReferenceExpression reference) {
         StaticContext context = reference.getStaticContext();
         if (!context.isInScope(reference.getVariableName())) {
@@ -77,6 +98,15 @@ final class StaticFilePaths {
         return Optional.empty();
     }
 
+    /**
+     * Converts a lexical external binding to a path item. For a variable declared as {@code xs:anyURI}, a relative
+     * path is resolved against the working directory, as it is at runtime. A string path keeps its original spelling
+     * so the file reader can resolve it against the query's base URI.
+     *
+     * @param binding value supplied for the external variable
+     * @param declaration declaration that supplies the expected item type
+     * @return the string or URI item, or {@code null} for other binding kinds
+     */
     private static Item boundValue(Binding binding, VariableDeclaration declaration) {
         if (binding instanceof LexicalBinding lexical) {
             // CLI xs:anyURI bindings are relative to the working directory, unlike query literals.
@@ -91,6 +121,14 @@ final class StaticFilePaths {
         return null;
     }
 
+    /**
+     * Extracts a string literal or a string literal passed to an {@code xs:anyURI} cast or constructor. If a
+     * {@code treat as} wraps the literal, the extracted value must satisfy that type check. Other expressions are
+     * left for runtime evaluation.
+     *
+     * @param expression global initializer, which may be absent
+     * @return the literal item, or {@code null} when the initializer cannot be resolved statically
+     */
     private static Item literalDefault(Expression expression) {
         if (expression instanceof TreatExpression treat) {
             Item item = literalDefault(treat.getMainExpression());
@@ -120,6 +158,13 @@ final class StaticFilePaths {
         return null;
     }
 
+    /**
+     * Applies the runtime {@code xs:anyURI} cast rules to a string literal. Relative URI values stay relative here
+     * so the file reader can resolve them against the query's base URI.
+     *
+     * @param literal string argument to a URI cast or constructor
+     * @return the URI item, or {@code null} if the cast fails
+     */
     private static Item uriLiteral(StringLiteralExpression literal) {
         return CastIterator.castItemToType(
                 ItemFactory.getInstance().createStringItem(literal.getValue()),
