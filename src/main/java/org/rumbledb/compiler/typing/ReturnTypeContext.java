@@ -16,9 +16,12 @@
 package org.rumbledb.compiler.typing;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
 
 import org.rumbledb.config.RumbleConfiguration;
 import org.rumbledb.context.StaticContext;
+import org.rumbledb.expressions.primary.VariableReferenceExpression;
 import org.rumbledb.resources.ResourceResolver;
 import org.rumbledb.types.SequenceType;
 
@@ -31,13 +34,15 @@ import org.rumbledb.types.SequenceType;
  * @param staticContext the static context of the call
  * @param argumentTypes supplied argument types, including the context input after its declared conversion when a
  *        parameter is omitted
+ * @param filePathResolver resolves a path known before execution
  */
 public record ReturnTypeContext(
         StaticTypeErrors errors,
         RumbleConfiguration configuration,
         ResourceResolver resourceResolver,
         StaticContext staticContext,
-        List<SequenceType> argumentTypes) {
+        List<SequenceType> argumentTypes,
+        Function<VariableReferenceExpression, Optional<String>> filePathResolver) {
     public ReturnTypeContext {
         argumentTypes = List.copyOf(argumentTypes);
     }

@@ -99,10 +99,7 @@ final class CompilationPasses {
 
     /** Requires populated static contexts and annotates expression sequence types. */
     static <M extends Module> CompilationPass<M> inferTypes() {
-        return analysis(
-                "Inferring types",
-                (module, context) ->
-                        InferTypeVisitor.inferTypes(module, context.configuration(), context.resourceResolver()));
+        return analysis("Inferring types", (module, context) -> InferTypeVisitor.inferTypes(module, context));
     }
 
     /** Requires inferred types and contexts; creates typed expressions for general comparisons. */

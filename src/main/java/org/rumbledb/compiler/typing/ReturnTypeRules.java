@@ -119,8 +119,16 @@ public final class ReturnTypeRules {
         if (!(call.getArguments().get(0) instanceof StringLiteralExpression path)) {
             return Optional.empty();
         }
+        return fileSchemaType(call, context, path.getValue(), readSchemaType);
+    }
+
+    public static Optional<SequenceType> fileSchemaType(
+            FunctionCallExpression call,
+            ReturnTypeContext context,
+            String path,
+            Function<String, ItemType> readSchemaType) {
         URI uri = FileSystemUtil.resolveFileSystemURI(
-                context.staticContext().getStaticBaseURI(), path.getValue(), call.getMetadata());
+                context.staticContext().getStaticBaseURI(), path, call.getMetadata());
         if (!FileSystemUtil.exists(uri, call.getMetadata())) {
             return Optional.empty();
         }

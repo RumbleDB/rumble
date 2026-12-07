@@ -259,7 +259,7 @@ public class StaticContext {
         return false;
     }
 
-    private InScopeVariable getInScopeVariable(Name varName) {
+    public InScopeVariable getInScopeVariable(Name varName) {
         if (this.inScopeVariables.containsKey(varName)) {
             return this.inScopeVariables.get(varName);
         } else {
