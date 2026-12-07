@@ -194,6 +194,8 @@ public class InferTypeVisitor extends AbstractNodeVisitor<StaticContext> {
 
     private final ResourceResolver resourceResolver;
 
+    private final StaticFilePaths filePaths;
+
     private final PathStepTyping pathSteps;
 
     private final LookupTyping lookups;
@@ -202,8 +204,8 @@ public class InferTypeVisitor extends AbstractNodeVisitor<StaticContext> {
      * Infers the types of a module and throws the static type errors found in it, if any. An exception that stops the
      * typing after an error is thrown after the errors, as it may follow from them.
      */
-    static void inferTypes(Module module, RumbleConfiguration configuration, ResourceResolver resourceResolver) {
-        InferTypeVisitor visitor = new InferTypeVisitor(configuration, resourceResolver);
+    static void inferTypes(Module module, CompilationContext context) {
+        InferTypeVisitor visitor = new InferTypeVisitor(context);
         RumbleException stoppedBy = null;
         try {
             visitor.visit(module, module.getStaticContext());
@@ -216,15 +218,16 @@ public class InferTypeVisitor extends AbstractNodeVisitor<StaticContext> {
     /**
      * Builds a new visitor.
      *
-     * @param rumbleRuntimeConfiguration the configuration.
+     * @param context inputs to this compilation.
      */
-    InferTypeVisitor(RumbleConfiguration rumbleRuntimeConfiguration, ResourceResolver resourceResolver) {
-        this.rumbleRuntimeConfiguration = rumbleRuntimeConfiguration;
-        this.errors = new StaticTypeErrors(rumbleRuntimeConfiguration);
+    InferTypeVisitor(CompilationContext context) {
+        this.rumbleRuntimeConfiguration = context.configuration();
+        this.errors = new StaticTypeErrors(this.rumbleRuntimeConfiguration);
         this.arithmetic = new ArithmeticTyping(this.errors);
         this.comparison = new ComparisonTyping(this.errors);
         this.cast = new CastTyping(this.errors);
-        this.resourceResolver = resourceResolver;
+        this.resourceResolver = context.resourceResolver();
+        this.filePaths = new StaticFilePaths(context.externalBindings());
         this.pathSteps = new PathStepTyping(this.errors);
         this.lookups = new LookupTyping(this.errors);
     }
@@ -795,7 +798,8 @@ public class InferTypeVisitor extends AbstractNodeVisitor<StaticContext> {
                                 this.rumbleRuntimeConfiguration,
                                 this.resourceResolver,
                                 staticContext,
-                                inputTypes));
+                                inputTypes,
+                                this.filePaths::resolve));
     }
 
     // endregion
@@ -1942,6 +1946,7 @@ public class InferTypeVisitor extends AbstractNodeVisitor<StaticContext> {
     @Override
     public StaticContext visitVariableDeclaration(VariableDeclaration expression, StaticContext argument) {
         visitDescendants(expression, argument);
+        this.filePaths.register(expression, argument);
         if (expression.getActualSequenceType() == null) {
             argument.replaceVariableSequenceType(
                     expression.getVariableName(),

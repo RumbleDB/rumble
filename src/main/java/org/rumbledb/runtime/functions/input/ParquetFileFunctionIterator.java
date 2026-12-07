@@ -31,10 +31,13 @@ import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.RuntimeStaticContext;
 import org.rumbledb.exceptions.CannotRetrieveResourceException;
 import org.rumbledb.expressions.primary.FunctionCallExpression;
+import org.rumbledb.expressions.primary.StringLiteralExpression;
+import org.rumbledb.expressions.primary.VariableReferenceExpression;
 import org.rumbledb.items.structured.HomogeneousItemDataFrame;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
 import org.rumbledb.spark.SparkSessionManager;
+import org.rumbledb.types.ItemType;
 import org.rumbledb.types.ItemTypeFactory;
 import org.rumbledb.types.SequenceType;
 
@@ -77,15 +80,31 @@ public class ParquetFileFunctionIterator extends ItemRuntimePlan implements Data
         }
     }
 
-    /** The type of the rows of a file at a literal path, read from its schema. */
+    /** The type of the rows of a file at a known path, read from its schema. */
     public static Optional<SequenceType> inferReturnType(FunctionCallExpression call, ReturnTypeContext context) {
-        return ReturnTypeRules.fileSchemaType(
-                call,
-                context,
-                path -> ItemTypeFactory.createItemType(SparkSessionManager.getInstance()
-                        .getOrCreateSession()
-                        .read()
-                        .parquet(path)
-                        .schema()));
+        var argument = call.getArguments().get(0);
+        if (argument instanceof StringLiteralExpression) {
+            return ReturnTypeRules.fileSchemaType(call, context, ParquetFileFunctionIterator::readSchemaType);
+        }
+        if (!(argument instanceof VariableReferenceExpression reference)) {
+            return Optional.empty();
+        }
+        try {
+            return context.filePathResolver()
+                    .apply(reference)
+                    .flatMap(path -> ReturnTypeRules.fileSchemaType(
+                            call, context, path, ParquetFileFunctionIterator::readSchemaType));
+        } catch (CannotRetrieveResourceException e) {
+            // The optimizer can leave an unavailable input to runtime, where the call may never be evaluated.
+            return Optional.empty();
+        }
+    }
+
+    private static ItemType readSchemaType(String path) {
+        return ItemTypeFactory.createItemType(SparkSessionManager.getInstance()
+                .getOrCreateSession()
+                .read()
+                .parquet(path)
+                .schema());
     }
 }

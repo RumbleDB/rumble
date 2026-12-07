@@ -55,6 +55,7 @@ public class ReturnTypeRulesTest {
         RumbleConfiguration configuration = RumbleConfiguration.defaultConfiguration();
         StaticContext staticContext =
                 new StaticContext(DELTA_TABLE.getParentFile().toURI(), configuration);
-        return new ReturnTypeContext(null, configuration, null, staticContext, List.of());
+        return new ReturnTypeContext(
+                null, configuration, null, staticContext, List.of(), expression -> Optional.empty());
     }
 }
