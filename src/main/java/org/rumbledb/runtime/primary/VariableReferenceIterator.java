@@ -107,7 +107,16 @@ public class VariableReferenceIterator extends ItemRuntimePlan
         } else {
             arity = SequenceType.Arity.OneOrZero;
         }
-        StructField field = structSchema.fields()[structSchema.fieldIndex(escapedName)];
+        return generateNativeColumn(
+                nativeClauseContext,
+                structSchema.apply(escapedName),
+                arity,
+                getConfiguration().runtime().escapeBackticks());
+    }
+
+    /** Translates a column whose representation and cardinality are already known. */
+    static NativeClauseContext generateNativeColumn(
+            NativeClauseContext context, StructField field, SequenceType.Arity arity, boolean escapeBackticks) {
         DataType fieldType = field.dataType();
         ItemType variableType = TypeMappings.getItemTypeFromDataFrameDataType(fieldType);
         if (arity == SequenceType.Arity.ZeroOrMore && fieldType instanceof ArrayType arrayType) {
@@ -117,9 +126,8 @@ public class VariableReferenceIterator extends ItemRuntimePlan
             variableType = variableType.getArrayContentFacet();
         }
         NativeClauseContext newContext = new NativeClauseContext(
-                nativeClauseContext,
-                FlworDataFrameUtils.quoteIdentifier(
-                        escapedName, getConfiguration().runtime().escapeBackticks()),
+                context,
+                FlworDataFrameUtils.quoteIdentifier(field.name(), escapeBackticks),
                 new SequenceType(variableType, arity));
         newContext.setSchema(fieldType);
         return newContext;

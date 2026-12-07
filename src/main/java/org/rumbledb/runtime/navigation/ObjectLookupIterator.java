@@ -26,6 +26,7 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.types.ArrayType;
 import org.apache.spark.sql.types.DataType;
+import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 
@@ -188,10 +189,7 @@ public class ObjectLookupIterator extends ItemRuntimePlan
             }
         } else {
             newContext = NativeQueryRuntimePlan.generate(this.iterator, nativeClauseContext);
-            if (newContext != NativeClauseContext.NoNativeQuery) {
-                leftSchema = TypeMappings.getDataFrameDataTypeFromItemType(
-                        newContext.getResultingType().getItemType(), this.staticContext);
-            } else {
+            if (newContext == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }
             leftSchema = newContext.getSchema();
@@ -221,6 +219,16 @@ public class ObjectLookupIterator extends ItemRuntimePlan
             if (Arrays.asList(structSchema.fieldNames()).contains(sequenceKey)) {
                 key = sequenceKey;
             }
+            StructField field = structSchema.apply(key);
+            ItemType inputType =
+                    this.iterator.getRuntimeStaticContext().getStaticType().getItemType();
+            FieldDescriptor descriptor =
+                    inputType.isObjectItemType() ? inputType.getObjectContentFacet(lookupKey) : null;
+            // These fields can represent a JSON null item, which an optional SQL result would drop.
+            if (field.dataType().equals(DataTypes.NullType)
+                    || (field.nullable() && descriptor != null && descriptor.isRequired())) {
+                return NativeClauseContext.NoNativeQuery;
+            }
             String leftQuery = newContext.getResultingQuery();
             if (leftQuery != null) {
                 newContext.setResultingQuery(leftQuery
@@ -231,7 +239,6 @@ public class ObjectLookupIterator extends ItemRuntimePlan
                 newContext.setResultingQuery(FlworDataFrameUtils.quoteIdentifier(
                         key, getConfiguration().runtime().escapeBackticks()));
             }
-            StructField field = structSchema.fields()[structSchema.fieldIndex(key)];
             newContext.setResultingType(new SequenceType(
                     TypeMappings.getItemTypeFromDataFrameDataType(field.dataType()), SequenceType.Arity.OneOrZero));
             newContext.setSchema(field.dataType());
