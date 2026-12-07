@@ -83,7 +83,8 @@ public class FloorFunctionIterator extends AbstractAtMostOneItemRuntimePlan impl
         if (SequenceType.Arity.OneOrMore.isSubtypeOf(value.getResultingType().getArity())) {
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!value.getResultingType().getItemType().isNumeric()) {
+        // This translation returns a Spark FLOAT, so use the typed evaluator for other numeric types.
+        if (!value.getResultingType().getItemType().equals(BuiltinTypesCatalogue.floatItem)) {
             return NativeClauseContext.NoNativeQuery;
         }
         String resultingQuery = "( CAST (" + "FLOOR( " + value.getResultingQuery() + " ) AS FLOAT)" + " )";

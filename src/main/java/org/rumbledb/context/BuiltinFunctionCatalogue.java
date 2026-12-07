@@ -1250,11 +1250,12 @@ public class BuiltinFunctionCatalogue {
      * function that rounds $arg downwards to a whole number
      */
     static final BuiltinFunction floor = createBuiltinFunction(
-            new Name(Name.FN_NS, "fn", "floor"),
-            List.of("numeric?"),
-            "numeric?",
-            FloorFunctionIterator.class,
-            BuiltinFunction.BuiltinFunctionExecutionMode.LOCAL);
+                    new Name(Name.FN_NS, "fn", "floor"),
+                    List.of("numeric?"),
+                    "numeric?",
+                    FloorFunctionIterator.class,
+                    BuiltinFunction.BuiltinFunctionExecutionMode.LOCAL)
+            .withReturnTypeRule(ReturnTypeRules::preserveNumericType);
     /**
      * function that rounds a value to a specified number of decimal places, rounding upwards if two such values are
      * equally near
@@ -1265,7 +1266,7 @@ public class BuiltinFunctionCatalogue {
                     "numeric?",
                     RoundFunctionIterator.class,
                     BuiltinFunction.BuiltinFunctionExecutionMode.LOCAL)
-            .withReturnTypeRule(RoundFunctionIterator::inferReturnType);
+            .withReturnTypeRule(ReturnTypeRules::preserveNumericType);
 
     static final BuiltinFunction round2 = createBuiltinFunction(
                     new Name(Name.FN_NS, "fn", "round"),
@@ -1273,7 +1274,7 @@ public class BuiltinFunctionCatalogue {
                     "numeric?",
                     RoundFunctionIterator.class,
                     BuiltinFunction.BuiltinFunctionExecutionMode.LOCAL)
-            .withReturnTypeRule(RoundFunctionIterator::inferReturnType);
+            .withReturnTypeRule(ReturnTypeRules::preserveNumericType);
     /**
      * function that rounds a value to a specified number of decimal places, rounding to make the last digit even if
      * two such values are equally nearinT
