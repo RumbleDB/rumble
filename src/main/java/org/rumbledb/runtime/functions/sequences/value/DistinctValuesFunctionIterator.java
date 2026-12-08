@@ -22,16 +22,25 @@ import java.util.List;
 import java.util.Optional;
 
 import org.apache.spark.api.java.JavaRDD;
+import org.apache.spark.sql.types.ArrayType;
+import org.apache.spark.sql.types.DataType;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.DecimalType;
+import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.StructType;
 
 import org.rumbledb.api.Item;
 import org.rumbledb.compiler.typing.ReturnTypeContext;
+import org.rumbledb.context.CollationCatalogue;
 import org.rumbledb.context.DynamicContext;
+import org.rumbledb.context.Name;
 import org.rumbledb.context.RuntimeStaticContext;
 import org.rumbledb.exceptions.ExceptionMetadata;
 import org.rumbledb.expressions.primary.FunctionCallExpression;
 import org.rumbledb.items.structured.HomogeneousItemDataFrame;
 import org.rumbledb.runtime.cursor.AbstractLocalCursor;
 import org.rumbledb.runtime.cursor.Cursor;
+import org.rumbledb.runtime.flwor.FlworDataFrameColumn;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.misc.AtomicValueComparison;
 import org.rumbledb.runtime.misc.AtomicValueComparisonKey;
@@ -42,8 +51,10 @@ import org.rumbledb.runtime.plan.ItemRuntimePlan;
 import org.rumbledb.runtime.plan.LocalRuntimePlan;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
 import org.rumbledb.runtime.plan.RDDRuntimePlan;
+import org.rumbledb.runtime.primary.VariableReferenceIterator;
 import org.rumbledb.runtime.typing.JSONiqValidateIterator;
 import org.rumbledb.runtime.typing.TypeInferrenceUtils;
+import org.rumbledb.types.BuiltinTypesCatalogue;
 import org.rumbledb.types.ItemType;
 import org.rumbledb.types.SequenceType;
 import org.rumbledb.types.TypeAtomization;
@@ -97,12 +108,56 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
-        NativeClauseContext sequenceQuery = NativeQueryRuntimePlan.generate(this.sequenceIterator, nativeClauseContext);
-        if (sequenceQuery == NativeClauseContext.NoNativeQuery) {
+        if (!(this.sequenceIterator instanceof VariableReferenceIterator variable)
+                || !(nativeClauseContext.getSchema() instanceof StructType schema)
+                || getCollationPlan() != null) {
             return NativeClauseContext.NoNativeQuery;
         }
-        String resultingQuery = "DISTINCT( " + sequenceQuery.getResultingQuery() + " )";
+        // A SQL array can also represent a single JSONiq array item. Only use native sequence columns.
+        Name binding = nativeClauseContext.getVariable(variable.getVariableName());
+        String column =
+                new FlworDataFrameColumn(binding, FlworDataFrameColumn.ColumnFormat.NATIVE_SEQUENCE).getColumnName();
+        var columnIndex = schema.getFieldIndex(column);
+        if (columnIndex.isEmpty()) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        StructField field = schema.fields()[(int) columnIndex.get()];
+        if (!(field.dataType() instanceof ArrayType arrayType)
+                || arrayType.containsNull()
+                || !supportsNativeDistinct(variable.getStaticType().getItemType(), arrayType.elementType())) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        NativeClauseContext sequenceQuery = variable.generateNativeQuery(nativeClauseContext);
+        if (sequenceQuery == NativeClauseContext.NoNativeQuery
+                || !sequenceQuery.getResultingType().getCardinality().allowsMany()) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        String resultingQuery = "array_distinct(" + sequenceQuery.getResultingQuery() + ")";
+        if (field.nullable()) {
+            // A SQL NULL in place of the whole sequence represents the empty sequence.
+            resultingQuery = "coalesce(" + resultingQuery + ", array())";
+        }
         return new NativeClauseContext(sequenceQuery, resultingQuery, sequenceQuery.getResultingType());
+    }
+
+    private boolean supportsNativeDistinct(ItemType itemType, DataType elementType) {
+        if (itemType.isUnionType()) {
+            return false;
+        }
+        if (DataTypes.BooleanType.equals(elementType)) {
+            return itemType.isSubtypeOf(BuiltinTypesCatalogue.booleanItem);
+        }
+        if (DataTypes.StringType.equals(elementType)) {
+            return itemType.isSubtypeOf(BuiltinTypesCatalogue.stringItem)
+                    && CollationCatalogue.CODEPOINT_COLLATION.equals(
+                            getRuntimeStaticContext().getDefaultCollation());
+        }
+        return itemType.isSubtypeOf(BuiltinTypesCatalogue.decimalItem)
+                && (elementType instanceof DecimalType
+                        || DataTypes.ByteType.equals(elementType)
+                        || DataTypes.ShortType.equals(elementType)
+                        || DataTypes.IntegerType.equals(elementType)
+                        || DataTypes.LongType.equals(elementType));
     }
 
     private static final class DistinctLocalCursor extends AbstractLocalCursor<Item> {
