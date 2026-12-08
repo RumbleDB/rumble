@@ -25,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.rumbledb.api.Rumble;
 import org.rumbledb.config.RumbleConfiguration;
@@ -60,5 +61,38 @@ class NativeParquetProjectionTest {
         assertEquals(
                 List.of(42f),
                 result.collectAsList().stream().map(row -> row.getFloat(0)).toList());
+    }
+
+    @Test
+    void nativeArrayPredicateUsesTheElementSchema(@TempDir Path directory) {
+        String parquet = directory.resolve("events.parquet").toUri().toString();
+        SparkSessionManager.getInstance()
+                .getOrCreateSession()
+                .sql(
+                        """
+                        SELECT 1 AS id, array(named_struct('pt', 50), named_struct('pt', 60)) AS jets
+                        UNION ALL SELECT 2, array(named_struct('pt', 50), named_struct('pt', 40))
+                        UNION ALL SELECT 3, array(named_struct('pt', 50), named_struct('pt', CAST(NULL AS INT)))
+                        UNION ALL SELECT 4, CAST(NULL AS ARRAY<STRUCT<pt: INT>>)
+                        """)
+                .write()
+                .parquet(parquet);
+        String query =
+                """
+                    for $event in parquet-file("%s")
+                    where count($event.jets[][$$.pt gt 40]) gt 1
+                    return $event.id
+                    """
+                        .formatted(parquet);
+
+        Dataset<Row> result = new Rumble(RumbleConfiguration.defaultConfiguration())
+                .runQuery(query)
+                .getAsDataFrame();
+        String plan = result.queryExecution().optimizedPlan().toString();
+        assertTrue(plan.contains("lambdafunction"), plan);
+        assertFalse(plan.contains("whereClauseUDF"), plan);
+        assertEquals(
+                List.of(1),
+                result.collectAsList().stream().map(row -> row.getInt(0)).toList());
     }
 }
