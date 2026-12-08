@@ -23,6 +23,8 @@ import org.apache.spark.api.java.JavaRDD;
 import org.apache.spark.api.java.function.Function;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.types.ArrayType;
+import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
 
@@ -291,23 +293,23 @@ public class PredicateIterator extends ItemRuntimePlan
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
-        if (!(this.iterator instanceof ArrayUnboxingIterator arrayUnboxingIterator)) {
+        if (!(this.iterator instanceof ArrayUnboxingIterator arrayUnboxingIterator)
+                || !(nativeClauseContext.getSchema() instanceof StructType tupleSchema)) {
             return NativeClauseContext.NoNativeQuery;
         }
         NativeClauseContext arrayReferenceQuery =
                 arrayUnboxingIterator.generateArrayReferenceQuery(nativeClauseContext);
-        if (arrayReferenceQuery == NativeClauseContext.NoNativeQuery) {
+        if (arrayReferenceQuery == NativeClauseContext.NoNativeQuery
+                || !arrayReferenceQuery.getResultingType().getItemType().isArrayItemType()) {
             return NativeClauseContext.NoNativeQuery;
         }
-        arrayReferenceQuery.setSchema(((StructType) arrayReferenceQuery.getSchema())
-                .add(
-                        SparkSessionManager.nonObjectJSONiqItemColumnName,
-                        TypeMappings.getDataFrameDataTypeFromItemType(
-                                arrayReferenceQuery
-                                        .getResultingType()
-                                        .getItemType()
-                                        .getArrayContentFacet(),
-                                this.staticContext)));
+        // The predicate can reference the surrounding tuple and the current array element.
+        DataType elementType = arrayReferenceQuery.getSchema() instanceof ArrayType arrayType
+                ? arrayType.elementType()
+                : TypeMappings.getDataFrameDataTypeFromItemType(
+                        arrayReferenceQuery.getResultingType().getItemType().getArrayContentFacet(),
+                        this.staticContext);
+        arrayReferenceQuery.setSchema(tupleSchema.add(SparkSessionManager.nonObjectJSONiqItemColumnName, elementType));
         FLWOR_CLAUSES previousType = arrayReferenceQuery.getClauseType();
         arrayReferenceQuery.setClauseType(FLWOR_CLAUSES.FILTER);
         NativeClauseContext filterQuery = NativeQueryRuntimePlan.generate(this.filter, arrayReferenceQuery);
