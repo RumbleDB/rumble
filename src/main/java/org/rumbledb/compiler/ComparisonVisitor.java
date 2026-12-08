@@ -27,6 +27,7 @@ import org.rumbledb.expressions.ExecutionMode;
 import org.rumbledb.expressions.Expression;
 import org.rumbledb.expressions.Node;
 import org.rumbledb.expressions.comparison.ComparisonExpression;
+import org.rumbledb.expressions.comparison.ComparisonExpression.ComparisonOperator;
 import org.rumbledb.expressions.flowr.Clause;
 import org.rumbledb.expressions.flowr.FlworExpression;
 import org.rumbledb.expressions.flowr.ForClause;
@@ -92,15 +93,16 @@ public class ComparisonVisitor extends CloneVisitor {
             result.setStaticContext(expression.getStaticContext());
             return result;
         }
-        // if left and right have arity one, use value comparison
+        // A singleton pair needs no sequence rewrite.
         if (leftChild.getStaticSequenceType().getArity() == SequenceType.Arity.One
                 && rightChild.getStaticSequenceType().getArity() == SequenceType.Arity.One) {
-            ComparisonExpression result = new ComparisonExpression(
-                    leftChild, rightChild, expression.getComparisonOperator(), expression.getMetadata());
-            // Preserve whether this comparison originated as a general comparison (=, !=, <, ...)
-            // or a value comparison (eq, ne, lt, ...). This is used at runtime to distinguish
-            // value vs general comparison semantics (e.g., for xs:untypedAtomic handling)
-            // while still mapping to the same underlying value comparison operator.
+            ComparisonOperator operator = expression.getComparisonOperator();
+            // A value comparison would apply different casts if an operand can still be untyped.
+            if (isKnownTypedAtomic(leftChild) && isKnownTypedAtomic(rightChild)) {
+                operator = operator.getCorrespondingValueComparison();
+            }
+            ComparisonExpression result =
+                    new ComparisonExpression(leftChild, rightChild, operator, expression.getMetadata());
             result.setStaticSequenceType(expression.getStaticSequenceType());
             result.setStaticContext(expression.getStaticContext());
             return result;
@@ -207,6 +209,12 @@ public class ComparisonVisitor extends CloneVisitor {
         result.setStaticSequenceType(new SequenceType(BuiltinTypesCatalogue.booleanItem, SequenceType.Arity.One));
         result.setStaticContext(expression.getStaticContext());
         return result;
+    }
+
+    private static boolean isKnownTypedAtomic(Expression operand) {
+        ItemType type = operand.getStaticSequenceType().getItemType();
+        return type.isSubtypeOf(BuiltinTypesCatalogue.atomicItem)
+                && !type.mayOverlapWith(BuiltinTypesCatalogue.untypedAtomicItem);
     }
 
     private static Expression atomizeIfNeeded(Expression child) {
