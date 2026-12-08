@@ -19,13 +19,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
+import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.StructType;
+
 import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.Name;
 import org.rumbledb.context.RuntimeStaticContext;
 import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
+import org.rumbledb.runtime.flwor.FlworDataFrameUtils;
+import org.rumbledb.runtime.flwor.NativeClauseContext;
+import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
+import org.rumbledb.types.SequenceType;
 
-public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneItemRuntimePlan {
+public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneItemRuntimePlan
+        implements NativeQueryRuntimePlan {
 
     private static final long serialVersionUID = 1L;
     private Name variableName;
@@ -43,6 +51,27 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
         Map<Name, DynamicContext.VariableDependency> result = new TreeMap<>();
         result.put(this.variableName, DynamicContext.VariableDependency.FULL);
         return result;
+    }
+
+    @Override
+    public NativeClauseContext generateNativeQuery(NativeClauseContext context) {
+        Name name = context.getVariable(this.variableName);
+        if (!(context.getSchema() instanceof StructType schema)
+                || name.equals(Name.CONTEXT_ITEM)
+                || !FlworDataFrameUtils.hasColumnForVariable(schema, name)
+                || !FlworDataFrameUtils.isVariableAvailableAsNativeItem(schema, name)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        StructField field = schema.apply(name.getLocalName());
+        // A struct supplies the schema that nested field lookups need for native translation.
+        if (!(field.dataType() instanceof StructType)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        return VariableReferenceIterator.generateNativeColumn(
+                context,
+                field,
+                SequenceType.Arity.OneOrZero,
+                getConfiguration().runtime().escapeBackticks());
     }
 
     @Override
