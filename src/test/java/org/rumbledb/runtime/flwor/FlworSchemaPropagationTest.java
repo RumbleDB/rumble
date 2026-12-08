@@ -36,6 +36,7 @@ import org.rumbledb.runtime.cursor.Cursor;
 import org.rumbledb.runtime.flwor.clauses.*;
 import org.rumbledb.runtime.flwor.expression.*;
 import org.rumbledb.runtime.flwor.tuple.FlworTuple;
+import org.rumbledb.runtime.functions.sequences.value.DistinctValuesFunctionIterator;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
 import org.rumbledb.runtime.primary.VariableReferenceIterator;
 import org.rumbledb.spark.SparkSessionManager;
@@ -196,6 +197,27 @@ class FlworSchemaPropagationTest {
         assertEquals(SequenceType.createSequenceType("int"), result.getVariableType(X));
         assertEquals(SequenceType.createSequenceType("string*"), result.getVariableType(Y));
         assertEquals(1, result.getDataFrame().count());
+    }
+
+    @Test
+    void nativeDistinctValuesHandlesBooleanSequencesAndEmptyBindings() {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        RuntimeStaticContext context = context(config, ExecutionMode.LOCAL, "boolean*");
+        DynamicContext dynamic = new DynamicContext(config);
+        DistinctValuesFunctionIterator distinctValues =
+                new DistinctValuesFunctionIterator(List.of(new VariableReferenceIterator(X, context)), context);
+        var input = spark.range(0, 2, 1, 1).selectExpr("if(id = 0, array(true, false, true), null) AS `x.sequence`");
+        var result = LetClauseIterator.tryNativeQuery(input, Y, distinctValues, List.of(), input.schema(), dynamic);
+        assertNotNull(result);
+        assertEquals(
+                List.of(List.of(true, false), List.of()),
+                result.collectAsList().stream()
+                        .map(row -> row.<Boolean>getList(0))
+                        .toList());
+
+        var nullableElements = spark.sql("SELECT array(true, null) AS `x.sequence`");
+        assertNull(LetClauseIterator.tryNativeQuery(
+                nullableElements, Y, distinctValues, List.of(), nullableElements.schema(), dynamic));
     }
 
     @ParameterizedTest
