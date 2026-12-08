@@ -50,6 +50,24 @@ public final class ReturnTypeRules {
     }
 
     /**
+     * Keeps the first argument's numeric primitive types and cardinality. Rounding can leave a derived type's
+     * value range. Inputs that require conversion, such as untyped values, use the declared return type.
+     */
+    public static Optional<SequenceType> preserveNumericType(FunctionCallExpression call, ReturnTypeContext context) {
+        SequenceType input = context.argumentType(0);
+        if (input.isEmptySequence()) {
+            return Optional.of(input);
+        }
+        if (!input.getItemType().isSubtypeOf(BuiltinTypesCatalogue.numericItem)) {
+            return Optional.empty();
+        }
+        ItemType resultType = ItemTypeFactory.createInferredUnionType(input.getItemType().getMemberTypes().stream()
+                .map(ItemType::getCastingPrimitiveType)
+                .toList());
+        return Optional.of(new SequenceType(resultType, input.getCardinality()));
+    }
+
+    /**
      * The rule of the math functions, which are declared on xs:double? because an empty argument gives an empty
      * result: the result of one number is one xs:double.
      */
