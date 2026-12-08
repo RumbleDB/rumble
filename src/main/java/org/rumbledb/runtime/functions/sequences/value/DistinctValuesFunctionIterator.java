@@ -110,9 +110,7 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
         if (!(this.sequenceIterator instanceof VariableReferenceIterator variable)
                 || !(nativeClauseContext.getSchema() instanceof StructType schema)
-                || getCollationPlan() != null
-                || !CollationCatalogue.CODEPOINT_COLLATION.equals(
-                        getRuntimeStaticContext().getDefaultCollation())) {
+                || getCollationPlan() != null) {
             return NativeClauseContext.NoNativeQuery;
         }
         // A SQL array can also represent a single JSONiq array item. Only use native sequence columns.
@@ -142,7 +140,7 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
         return new NativeClauseContext(sequenceQuery, resultingQuery, sequenceQuery.getResultingType());
     }
 
-    private static boolean supportsNativeDistinct(ItemType itemType, DataType elementType) {
+    private boolean supportsNativeDistinct(ItemType itemType, DataType elementType) {
         if (itemType.isUnionType()) {
             return false;
         }
@@ -150,7 +148,9 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
             return itemType.isSubtypeOf(BuiltinTypesCatalogue.booleanItem);
         }
         if (DataTypes.StringType.equals(elementType)) {
-            return itemType.isSubtypeOf(BuiltinTypesCatalogue.stringItem);
+            return itemType.isSubtypeOf(BuiltinTypesCatalogue.stringItem)
+                    && CollationCatalogue.CODEPOINT_COLLATION.equals(
+                            getRuntimeStaticContext().getDefaultCollation());
         }
         return itemType.isSubtypeOf(BuiltinTypesCatalogue.decimalItem)
                 && (elementType instanceof DecimalType

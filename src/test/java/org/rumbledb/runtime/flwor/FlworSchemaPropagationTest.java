@@ -202,7 +202,9 @@ class FlworSchemaPropagationTest {
     @Test
     void nativeDistinctValuesHandlesBooleanSequencesAndEmptyBindings() {
         RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
-        RuntimeStaticContext context = context(config, ExecutionMode.LOCAL, "boolean*");
+        RuntimeStaticContext context = context(config, ExecutionMode.LOCAL, "boolean*").toBuilder()
+                .defaultCollation(CollationCatalogue.HTML_ASCII_CASE_INSENSITIVE_COLLATION)
+                .build();
         DynamicContext dynamic = new DynamicContext(config);
         DistinctValuesFunctionIterator distinctValues =
                 new DistinctValuesFunctionIterator(List.of(new VariableReferenceIterator(X, context)), context);
@@ -218,6 +220,39 @@ class FlworSchemaPropagationTest {
         var nullableElements = spark.sql("SELECT array(true, null) AS `x.sequence`");
         assertNull(LetClauseIterator.tryNativeQuery(
                 nullableElements, Y, distinctValues, List.of(), nullableElements.schema(), dynamic));
+    }
+
+    @Test
+    void nativeDistinctValuesChecksDefaultCollationOnlyForStrings() {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        DynamicContext dynamic = new DynamicContext(config);
+        RuntimeStaticContext numericContext = context(config, ExecutionMode.LOCAL, "integer*").toBuilder()
+                .defaultCollation(CollationCatalogue.HTML_ASCII_CASE_INSENSITIVE_COLLATION)
+                .build();
+        VariableReferenceIterator numbers = new VariableReferenceIterator(X, numericContext);
+        DistinctValuesFunctionIterator distinctNumbers =
+                new DistinctValuesFunctionIterator(List.of(numbers), numericContext);
+        var numericInput = spark.sql("SELECT array(1, 2, 1) AS `x.sequence`");
+        var result = LetClauseIterator.tryNativeQuery(
+                numericInput, Y, distinctNumbers, List.of(), numericInput.schema(), dynamic);
+        assertNotNull(result);
+        assertEquals(List.of(1, 2), result.first().getList(0));
+
+        var explicitCollation = new ConstantRuntimeIterator(
+                ItemFactory.getInstance().createStringItem("urn:unsupported-collation"),
+                context(config, ExecutionMode.LOCAL, "string"));
+        var explicitDistinct = new DistinctValuesFunctionIterator(List.of(numbers, explicitCollation), numericContext);
+        assertNull(LetClauseIterator.tryNativeQuery(
+                numericInput, Y, explicitDistinct, List.of(), numericInput.schema(), dynamic));
+
+        RuntimeStaticContext stringContext = numericContext.toBuilder()
+                .staticType(SequenceType.createSequenceType("string*"))
+                .build();
+        var distinctStrings = new DistinctValuesFunctionIterator(
+                List.of(new VariableReferenceIterator(X, stringContext)), stringContext);
+        var stringInput = spark.sql("SELECT array('a', 'A') AS `x.sequence`");
+        assertNull(LetClauseIterator.tryNativeQuery(
+                stringInput, Y, distinctStrings, List.of(), stringInput.schema(), dynamic));
     }
 
     @ParameterizedTest
