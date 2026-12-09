@@ -406,6 +406,30 @@ class FlworSchemaPropagationTest {
     }
 
     @Test
+    void nativeSingletonReferenceUsesLogicalColumnTypeAndStaticArity() {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var objectColumnType = new StructType().add("n", DataTypes.FloatType);
+        var sparkSchema = new StructType().add("x", objectColumnType);
+        FLWORSchema bindings = new FLWORSchema();
+        bindings.replaceVariable(
+                X,
+                SequenceType.createSequenceType("object"),
+                List.of(new FLWORSchema.ColumnBinding(
+                        "x", FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE, objectColumnType)));
+        var context = new NativeClauseContext(FLWOR_CLAUSES.RETURN, sparkSchema, new DynamicContext(config), bindings);
+        var reference = new AtMostOneItemVariableReferenceIterator(X, context(config, ExecutionMode.LOCAL, "object?"));
+
+        var result = reference.generateNativeQuery(new NativeClauseContext(context));
+        assertEquals(SequenceType.createSequenceType("object?"), result.getResultingType());
+        assertEquals(objectColumnType, result.getSchema());
+
+        var physicalOnly = new NativeClauseContext(FLWOR_CLAUSES.RETURN, sparkSchema, new DynamicContext(config));
+        assertNotEquals(
+                result.getResultingType(),
+                reference.generateNativeQuery(physicalOnly).getResultingType());
+    }
+
+    @Test
     void letRebindingReplacesThePreviousLogicalType() {
         RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
         RuntimeStaticContext dfContext = context(config, ExecutionMode.DATAFRAME, "item*");

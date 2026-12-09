@@ -371,7 +371,8 @@ public class GroupByClauseIterator extends TupleRuntimePlan implements DataFrame
                         null,
                         false,
                         getConfiguration(),
-                        outputSchema.getColumns());
+                        outputSchema.getColumns(),
+                        inputFrame.getSchema());
 
                 outputSchema.replaceVariable(
                         expression.getVariableName(),

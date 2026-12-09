@@ -87,8 +87,9 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
         SequenceType.Arity arity = staticType != null && staticType.getArity() == SequenceType.Arity.One
                 ? SequenceType.Arity.One
                 : SequenceType.Arity.OneOrZero;
+        SequenceType resultingType = new SequenceType(context.getNativeColumnItemType(this.variableName, field), arity);
         return VariableReferenceIterator.generateNativeColumn(
-                context, field, arity, getConfiguration().runtime().escapeBackticks());
+                context, field, resultingType, getConfiguration().runtime().escapeBackticks());
     }
 
     @Override
