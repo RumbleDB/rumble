@@ -125,11 +125,14 @@ public class VariableReferenceIterator extends ItemRuntimePlan
             }
             variableType = variableType.getArrayContentFacet();
         }
+        return generateNativeColumn(context, field, new SequenceType(variableType, arity), escapeBackticks);
+    }
+
+    static NativeClauseContext generateNativeColumn(
+            NativeClauseContext context, StructField field, SequenceType resultingType, boolean escapeBackticks) {
         NativeClauseContext newContext = new NativeClauseContext(
-                context,
-                FlworDataFrameUtils.quoteIdentifier(field.name(), escapeBackticks),
-                new SequenceType(variableType, arity));
-        newContext.setSchema(fieldType);
+                context, FlworDataFrameUtils.quoteIdentifier(field.name(), escapeBackticks), resultingType);
+        newContext.setSchema(field.dataType());
         return newContext;
     }
 

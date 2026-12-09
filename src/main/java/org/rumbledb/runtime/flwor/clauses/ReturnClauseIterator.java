@@ -51,6 +51,8 @@ import org.rumbledb.runtime.TupleRuntimePlan;
 import org.rumbledb.runtime.cursor.AbstractLocalCursor;
 import org.rumbledb.runtime.cursor.Cursor;
 import org.rumbledb.runtime.dataframe.ItemRuntimeDataFrameFactory;
+import org.rumbledb.runtime.flwor.FLWORSchema;
+import org.rumbledb.runtime.flwor.FlworDataFrame;
 import org.rumbledb.runtime.flwor.FlworDataFrameColumn;
 import org.rumbledb.runtime.flwor.FlworDataFrameUtils;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
@@ -284,11 +286,12 @@ public class ReturnClauseIterator extends ItemRuntimePlan
                     getMetadata());
         }
 
-        Dataset<Row> df = this.child.getDataFrame(context).getDataFrame();
+        FlworDataFrame inputFrame = (FlworDataFrame) this.child.getDataFrame(context);
+        Dataset<Row> df = inputFrame.getDataFrame();
         StructType inputSchema = df.schema();
         Dataset<Row> nativeQueryResult = null;
         if (getConfiguration().runtime().useNativeExecution()) {
-            nativeQueryResult = tryNativeQuery(df, this.expression, inputSchema, context);
+            nativeQueryResult = tryNativeQuery(df, this.expression, inputSchema, inputFrame.getSchema(), context);
         }
         if (nativeQueryResult != null) {
             if (this.expression
@@ -344,14 +347,20 @@ public class ReturnClauseIterator extends ItemRuntimePlan
      *
      * @param dataFrame input dataframe for the query
      * @param iterator where filtering expression iterator
-     * @param inputSchema input schema of the dataframe
+     * @param inputSchema physical schema of the dataframe
+     * @param inputBindings logical bindings of the input dataframe
      * @param context current dynamic context of the dataframe
      * @return resulting dataframe of the let clause if successful, null otherwise
      */
     public static Dataset<Row> tryNativeQuery(
-            Dataset<Row> dataFrame, ItemRuntimePlan iterator, StructType inputSchema, DynamicContext context) {
+            Dataset<Row> dataFrame,
+            ItemRuntimePlan iterator,
+            StructType inputSchema,
+            FLWORSchema inputBindings,
+            DynamicContext context) {
         String input = FlworDataFrameUtils.createTempView(dataFrame);
-        NativeClauseContext letContext = new NativeClauseContext(FLWOR_CLAUSES.RETURN, inputSchema, context);
+        NativeClauseContext letContext =
+                new NativeClauseContext(FLWOR_CLAUSES.RETURN, inputSchema, context, inputBindings);
         letContext.setView(input);
         NativeClauseContext nativeQuery = NativeQueryRuntimePlan.generate(iterator, letContext);
         if (nativeQuery == NativeClauseContext.NoNativeQuery) {

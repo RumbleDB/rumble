@@ -173,7 +173,8 @@ public class OrderByClauseIterator extends TupleRuntimePlan implements DataFrame
 
         Dataset<Row> nativeQueryResult = null;
         if (getConfiguration().runtime().useNativeExecution()) {
-            nativeQueryResult = tryNativeQuery(df, this.expressionsWithIterator, allColumns, inputSchema, context);
+            nativeQueryResult =
+                    tryNativeQuery(df, this.expressionsWithIterator, allColumns, inputSchema, outputSchema, context);
         }
         if (nativeQueryResult != null) {
             return new FlworDataFrame(nativeQueryResult, outputSchema);
@@ -418,7 +419,8 @@ public class OrderByClauseIterator extends TupleRuntimePlan implements DataFrame
      * @param dataFrame input dataframe for the query
      * @param expressionsWithIterator list of ordering iterators
      * @param allColumns other columns required in following clauses
-     * @param inputSchema input schema of the dataframe
+     * @param inputSchema physical schema of the dataframe
+     * @param inputBindings logical bindings of the input dataframe
      * @param context current dynamic context of the dataframe
      * @return resulting dataframe of the order by clause if successful, null otherwise
      */
@@ -427,8 +429,10 @@ public class OrderByClauseIterator extends TupleRuntimePlan implements DataFrame
             List<OrderByClauseAnnotatedChildIterator> expressionsWithIterator,
             List<FlworDataFrameColumn> allColumns,
             StructType inputSchema,
+            FLWORSchema inputBindings,
             DynamicContext context) {
-        NativeClauseContext orderContext = new NativeClauseContext(FLWOR_CLAUSES.ORDER_BY, inputSchema, context);
+        NativeClauseContext orderContext =
+                new NativeClauseContext(FLWOR_CLAUSES.ORDER_BY, inputSchema, context, inputBindings);
         NativeClauseContext queryContext = createOrderExpression(expressionsWithIterator, orderContext);
         if (queryContext == NativeClauseContext.NoNativeQuery) return null;
         log.info("Rumble was able to optimize an order-by clause to a native SQL query.");

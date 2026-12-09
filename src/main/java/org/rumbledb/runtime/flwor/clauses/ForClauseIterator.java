@@ -589,6 +589,7 @@ public class ForClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                     this.assignmentIterator,
                     allColumns,
                     inputSchema,
+                    input.getSchema(),
                     context);
         }
         if (nativeQueryResult != null) {
@@ -922,7 +923,8 @@ public class ForClauseIterator extends TupleRuntimePlan implements DataFrameRunt
      * @param allowingEmpty boolean signaling allowing empty flag in expression
      * @param iterator for variable assignment expression iterator
      * @param allColumns other columns required in following clauses
-     * @param inputSchema input schema of the dataframe
+     * @param inputSchema physical schema of the dataframe
+     * @param inputBindings logical bindings of the input dataframe
      * @param context current dynamic context of the dataframe
      * @return resulting dataframe of the for clause if successful, null otherwise
      */
@@ -934,8 +936,10 @@ public class ForClauseIterator extends TupleRuntimePlan implements DataFrameRunt
             ItemRuntimePlan iterator,
             List<FlworDataFrameColumn> allColumns,
             StructType inputSchema,
+            FLWORSchema inputBindings,
             DynamicContext context) {
-        NativeClauseContext forContext = new NativeClauseContext(FLWOR_CLAUSES.FOR, inputSchema, context);
+        NativeClauseContext forContext =
+                new NativeClauseContext(FLWOR_CLAUSES.FOR, inputSchema, context, inputBindings);
         NativeClauseContext nativeQuery = NativeQueryRuntimePlan.generate(iterator, forContext);
         if (nativeQuery == NativeClauseContext.NoNativeQuery) {
             return null;
