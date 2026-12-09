@@ -377,33 +377,31 @@ class FlworSchemaPropagationTest {
                 result.getDataFrame().collectAsList().stream()
                         .map(row -> row.getFloat(0))
                         .toList());
-
-        var optionalReference =
-                new AtMostOneItemVariableReferenceIterator(X, context(config, ExecutionMode.LOCAL, "float?"));
-        assertSame(
-                NativeClauseContext.NoNativeQuery,
-                optionalReference.generateNativeQuery(
-                        new NativeClauseContext(FLWOR_CLAUSES.LET, filtered.schema(), dynamic)));
     }
 
     @ParameterizedTest
     @CsvSource({
-        "double, double, true",
-        "string, string, true",
-        "boolean, boolean, true",
-        "double, float, false",
-        "integer, int, false"
+        "LET, double, double, One",
+        "LET, string, string, One",
+        "LET, boolean, boolean, One",
+        "LET, integer, int,",
+        "WHERE, boolean, boolean, One",
+        "RETURN, float, float, One",
+        "RETURN, float?, float, OneOrZero",
+        "RETURN, object, struct<n:float>, One",
+        "RETURN, object?, struct<n:float>, OneOrZero",
+        "RETURN, item, binary,"
     })
-    void nativeLetRequiresSupportedMatchingScalarTypes(String staticType, String sparkType, boolean supported) {
+    void nativeReferencesUseStaticCardinality(
+            FLWOR_CLAUSES clause, String staticType, String sparkType, SequenceType.Arity expectedArity) {
         RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
         var schema = new StructType().add("x", sparkType);
         var reference = new AtMostOneItemVariableReferenceIterator(X, context(config, ExecutionMode.LOCAL, staticType));
-        var result = reference.generateNativeQuery(
-                new NativeClauseContext(FLWOR_CLAUSES.LET, schema, new DynamicContext(config)));
-        if (supported) {
-            assertEquals(SequenceType.createSequenceType(staticType), result.getResultingType());
-        } else {
+        var result = reference.generateNativeQuery(new NativeClauseContext(clause, schema, new DynamicContext(config)));
+        if (expectedArity == null) {
             assertSame(NativeClauseContext.NoNativeQuery, result);
+        } else {
+            assertEquals(expectedArity, result.getResultingType().getArity());
         }
     }
 

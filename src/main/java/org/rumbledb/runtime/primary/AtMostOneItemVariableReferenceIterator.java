@@ -29,14 +29,11 @@ import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.Name;
 import org.rumbledb.context.RuntimeStaticContext;
-import org.rumbledb.expressions.flowr.FLWOR_CLAUSES;
 import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
 import org.rumbledb.runtime.flwor.FlworDataFrameUtils;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
-import org.rumbledb.types.ItemType;
 import org.rumbledb.types.SequenceType;
-import org.rumbledb.types.TypeMappings;
 
 public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneItemRuntimePlan
         implements NativeQueryRuntimePlan {
@@ -82,32 +79,16 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
 
         StructField field = schema.apply(name.getLocalName());
         DataType fieldType = field.dataType();
-        boolean escapeBackticks = getConfiguration().runtime().escapeBackticks();
-        if (fieldType instanceof StructType) {
-            // A struct supplies the schema that nested field lookups need for native translation.
-            return VariableReferenceIterator.generateNativeColumn(
-                    context, field, SequenceType.Arity.OneOrZero, escapeBackticks);
+        if (!(fieldType instanceof StructType) && !NATIVE_SCALAR_TYPES.contains(fieldType)) {
+            return NativeClauseContext.NoNativeQuery;
         }
 
-        if (context.getClauseType() != FLWOR_CLAUSES.LET) {
-            return NativeClauseContext.NoNativeQuery;
-        }
-        // Parquet can keep a column nullable even when the JSONiq binding has exactly one item.
         SequenceType staticType = getRuntimeStaticContext().getStaticType();
-        if (staticType == null) {
-            return NativeClauseContext.NoNativeQuery;
-        }
-        if (staticType.getArity() != SequenceType.Arity.One) {
-            return NativeClauseContext.NoNativeQuery;
-        }
-        if (!NATIVE_SCALAR_TYPES.contains(fieldType)) {
-            return NativeClauseContext.NoNativeQuery;
-        }
-        ItemType columnItemType = TypeMappings.getItemTypeFromDataFrameDataType(fieldType);
-        if (!staticType.getItemType().equals(columnItemType)) {
-            return NativeClauseContext.NoNativeQuery;
-        }
-        return VariableReferenceIterator.generateNativeColumn(context, field, SequenceType.Arity.One, escapeBackticks);
+        SequenceType.Arity arity = staticType != null && staticType.getArity() == SequenceType.Arity.One
+                ? SequenceType.Arity.One
+                : SequenceType.Arity.OneOrZero;
+        return VariableReferenceIterator.generateNativeColumn(
+                context, field, arity, getConfiguration().runtime().escapeBackticks());
     }
 
     @Override
