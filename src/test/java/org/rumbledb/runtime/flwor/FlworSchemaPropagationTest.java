@@ -15,10 +15,13 @@
  */
 package org.rumbledb.runtime.flwor;
 
+import java.nio.file.Path;
 import java.util.*;
 
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.types.DataTypes;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -28,16 +31,20 @@ import org.rumbledb.config.RumbleConfiguration;
 import org.rumbledb.context.*;
 import org.rumbledb.exceptions.ExceptionMetadata;
 import org.rumbledb.expressions.ExecutionMode;
+import org.rumbledb.expressions.flowr.FLWOR_CLAUSES;
 import org.rumbledb.expressions.flowr.OrderByClauseSortingKey;
 import org.rumbledb.items.ItemFactory;
 import org.rumbledb.runtime.ConstantRuntimeIterator;
 import org.rumbledb.runtime.TupleRuntimePlan;
+import org.rumbledb.runtime.arithmetics.AdditiveOperationIterator;
 import org.rumbledb.runtime.cursor.Cursor;
 import org.rumbledb.runtime.flwor.clauses.*;
 import org.rumbledb.runtime.flwor.expression.*;
 import org.rumbledb.runtime.flwor.tuple.FlworTuple;
 import org.rumbledb.runtime.functions.sequences.value.DistinctValuesFunctionIterator;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
+import org.rumbledb.runtime.primary.AtMostOneItemVariableReferenceIterator;
+import org.rumbledb.runtime.primary.IntegerRuntimeIterator;
 import org.rumbledb.runtime.primary.VariableReferenceIterator;
 import org.rumbledb.spark.SparkSessionManager;
 import org.rumbledb.types.*;
@@ -326,6 +333,57 @@ class FlworSchemaPropagationTest {
         assertNotNull(result, "The test must exercise native SQL, not a fallback");
         assertEquals(SequenceType.createSequenceType("int"), result.getVariableType(X));
         assertEquals(3, result.getDataFrame().count());
+    }
+
+    @Test
+    void nativeLetUsesNonNullFloatSingletonFromFilteredParquetColumn(@TempDir Path directory) {
+        RumbleConfiguration config = RumbleConfiguration.builder()
+                .configureRuntime(r -> r.useNativeExecution(true))
+                .build();
+        RuntimeStaticContext dfContext = context(config, ExecutionMode.DATAFRAME, "item*");
+        RuntimeStaticContext floatContext = context(config, ExecutionMode.LOCAL, "float");
+        DynamicContext dynamic = new DynamicContext(config);
+        String parquet = directory.resolve("values.parquet").toUri().toString();
+        spark.sql("SELECT CAST(42 AS FLOAT) AS x UNION ALL SELECT CAST(NULL AS FLOAT)")
+                .write()
+                .parquet(parquet);
+        var input = spark.read().parquet(parquet);
+        var filtered = input.where("x IS NOT NULL");
+        assertTrue(filtered.schema().apply("x").nullable());
+        FLWORSchema bindings = new FLWORSchema();
+        var column =
+                new FLWORSchema.ColumnBinding("x", FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE, DataTypes.FloatType);
+        bindings.replaceVariable(X, SequenceType.createSequenceType("float"), List.of(column));
+
+        var reference = new AtMostOneItemVariableReferenceIterator(X, floatContext);
+        var plan = new LetClauseIterator(
+                new Source(new FlworDataFrame(filtered, bindings), dfContext),
+                Y,
+                null,
+                new AdditiveOperationIterator(
+                        reference,
+                        new IntegerRuntimeIterator("1", context(config, ExecutionMode.LOCAL, "integer")),
+                        false,
+                        floatContext),
+                dfContext);
+        plan.setInputAndOutputTupleVariableDependencies(
+                new HashMap<>(Map.of(Y, DynamicContext.VariableDependency.FULL)));
+        FlworDataFrame result = (FlworDataFrame) plan.getDataFrame(dynamic);
+        assertEquals(
+                DataTypes.FloatType, result.getDataFrame().schema().apply("y").dataType());
+        assertEquals(
+                List.of(43f),
+                result.getDataFrame().collectAsList().stream()
+                        .map(row -> row.getFloat(0))
+                        .toList());
+
+        assertSame(
+                NativeClauseContext.NoNativeQuery,
+                reference.generateNativeQuery(new NativeClauseContext(FLWOR_CLAUSES.LET, input, dynamic, bindings)));
+        bindings.setVariableType(X, SequenceType.createSequenceType("float?"));
+        assertSame(
+                NativeClauseContext.NoNativeQuery,
+                reference.generateNativeQuery(new NativeClauseContext(FLWOR_CLAUSES.LET, filtered, dynamic, bindings)));
     }
 
     @Test

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
+import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 
@@ -64,14 +65,17 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
         }
         StructField field = schema.apply(name.getLocalName());
         // A struct supplies the schema that nested field lookups need for native translation.
-        if (!(field.dataType() instanceof StructType)) {
+        SequenceType.Arity arity;
+        if (field.dataType() instanceof StructType) {
+            arity = SequenceType.Arity.OneOrZero;
+        } else if (field.dataType().equals(DataTypes.FloatType)
+                && context.hasNonNullSingletonBinding(this.variableName, field)) {
+            arity = SequenceType.Arity.One;
+        } else {
             return NativeClauseContext.NoNativeQuery;
         }
         return VariableReferenceIterator.generateNativeColumn(
-                context,
-                field,
-                SequenceType.Arity.OneOrZero,
-                getConfiguration().runtime().escapeBackticks());
+                context, field, arity, getConfiguration().runtime().escapeBackticks());
     }
 
     @Override

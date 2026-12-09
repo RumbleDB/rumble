@@ -20,7 +20,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.spark.sql.Dataset;
+import org.apache.spark.sql.Row;
+import org.apache.spark.sql.catalyst.expressions.IsNotNull;
 import org.apache.spark.sql.types.DataType;
+import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 
 import lombok.Getter;
@@ -39,6 +43,8 @@ public class NativeClauseContext {
     public static final NativeClauseContext NoNativeQuery = new NativeClauseContext();
 
     private NativeClauseContext parent;
+    private FLWORSchema inputBindings;
+    private Dataset<Row> inputFrame;
 
     @Setter
     @Getter
@@ -108,9 +114,18 @@ public class NativeClauseContext {
         this.grouped = false;
     }
 
+    public NativeClauseContext(
+            FLWOR_CLAUSES clauseType, Dataset<Row> inputFrame, DynamicContext context, FLWORSchema inputBindings) {
+        this(clauseType, inputFrame.schema(), context);
+        this.inputFrame = inputFrame;
+        this.inputBindings = inputBindings;
+    }
+
     public NativeClauseContext(NativeClauseContext sibling) {
         this.clauseType = sibling.clauseType;
         this.schema = sibling.schema;
+        this.inputBindings = sibling.inputBindings;
+        this.inputFrame = sibling.inputFrame;
         this.context = sibling.context;
         this.resultingQuery = sibling.resultingQuery;
         this.lateralViewPart = sibling.lateralViewPart;
@@ -129,6 +144,8 @@ public class NativeClauseContext {
     public NativeClauseContext(NativeClauseContext sibling, String newResultingQuery, SequenceType resultingType) {
         this.clauseType = sibling.clauseType;
         this.schema = sibling.schema;
+        this.inputBindings = sibling.inputBindings;
+        this.inputFrame = sibling.inputFrame;
         this.context = sibling.context;
         this.resultingQuery = newResultingQuery;
         this.lateralViewPart = sibling.lateralViewPart;
@@ -143,6 +160,34 @@ public class NativeClauseContext {
         this.variables = sibling.variables;
         this.rowIdField = sibling.rowIdField;
         this.grouped = sibling.grouped;
+    }
+
+    /**
+     * Checks that the logical singleton is backed by a scalar column that cannot be SQL null in this input.
+     */
+    public boolean hasNonNullSingletonBinding(Name variable, StructField field) {
+        if (this.inputBindings == null
+                || !getVariable(variable).equals(variable)
+                || this.inputBindings.getVariableType(variable).getArity() != SequenceType.Arity.One
+                || this.inputBindings.getColumns(variable).stream()
+                        .noneMatch(binding -> binding.representation() == FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE
+                                && binding.columnName().equals(field.name())
+                                && binding.physicalType().equals(field.dataType()))) {
+            return false;
+        }
+        if (!this.inputFrame.schema().apply(field.name()).nullable()) {
+            return true;
+        }
+        // Filters such as IS NOT NULL can prove this even when the public schema still marks the field nullable.
+        var plan = this.inputFrame.queryExecution().optimizedPlan();
+        var attributes = plan.output().iterator();
+        while (attributes.hasNext()) {
+            var attribute = attributes.next();
+            if (attribute.name().equals(field.name())) {
+                return !attribute.nullable() || plan.constraints().contains(new IsNotNull(attribute));
+            }
+        }
+        return false;
     }
 
     public NativeClauseContext createChild() {
