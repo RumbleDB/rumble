@@ -17,8 +17,10 @@ package org.rumbledb.runtime.primary;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
+import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
@@ -32,13 +34,19 @@ import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
 import org.rumbledb.runtime.flwor.FlworDataFrameUtils;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
-import org.rumbledb.types.BuiltinTypesCatalogue;
+import org.rumbledb.types.ItemType;
 import org.rumbledb.types.SequenceType;
+import org.rumbledb.types.TypeMappings;
 
 public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneItemRuntimePlan
         implements NativeQueryRuntimePlan {
 
     private static final long serialVersionUID = 1L;
+
+    // Exact numeric types require native arithmetic to handle overflow and precision.
+    private static final Set<DataType> NATIVE_SCALAR_TYPES =
+            Set.of(DataTypes.FloatType, DataTypes.DoubleType, DataTypes.StringType, DataTypes.BooleanType);
+
     private Name variableName;
 
     public AtMostOneItemVariableReferenceIterator(Name variableName, RuntimeStaticContext staticContext) {
@@ -59,31 +67,47 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext context) {
         Name name = context.getVariable(this.variableName);
-        if (!(context.getSchema() instanceof StructType schema)
-                || name.equals(Name.CONTEXT_ITEM)
-                || !FlworDataFrameUtils.hasColumnForVariable(schema, name)
-                || !FlworDataFrameUtils.isVariableAvailableAsNativeItem(schema, name)) {
+        if (!(context.getSchema() instanceof StructType schema)) {
             return NativeClauseContext.NoNativeQuery;
         }
-        StructField field = schema.apply(name.getLocalName());
-        // A struct supplies the schema that nested field lookups need for native translation.
-        SequenceType.Arity arity;
-        if (field.dataType() instanceof StructType) {
-            arity = SequenceType.Arity.OneOrZero;
-        } else {
-            // Parquet can keep a column nullable even when the JSONiq binding has exactly one item.
-            SequenceType staticType = getRuntimeStaticContext().getStaticType();
-            if (context.getClauseType() != FLWOR_CLAUSES.LET
-                    || !field.dataType().equals(DataTypes.FloatType)
-                    || staticType == null
-                    || staticType.getArity() != SequenceType.Arity.One
-                    || !staticType.getItemType().equals(BuiltinTypesCatalogue.floatItem)) {
-                return NativeClauseContext.NoNativeQuery;
-            }
-            arity = SequenceType.Arity.One;
+        if (name.equals(Name.CONTEXT_ITEM)) {
+            return NativeClauseContext.NoNativeQuery;
         }
-        return VariableReferenceIterator.generateNativeColumn(
-                context, field, arity, getConfiguration().runtime().escapeBackticks());
+        if (!FlworDataFrameUtils.hasColumnForVariable(schema, name)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        if (!FlworDataFrameUtils.isVariableAvailableAsNativeItem(schema, name)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+
+        StructField field = schema.apply(name.getLocalName());
+        DataType fieldType = field.dataType();
+        boolean escapeBackticks = getConfiguration().runtime().escapeBackticks();
+        if (fieldType instanceof StructType) {
+            // A struct supplies the schema that nested field lookups need for native translation.
+            return VariableReferenceIterator.generateNativeColumn(
+                    context, field, SequenceType.Arity.OneOrZero, escapeBackticks);
+        }
+
+        if (context.getClauseType() != FLWOR_CLAUSES.LET) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        // Parquet can keep a column nullable even when the JSONiq binding has exactly one item.
+        SequenceType staticType = getRuntimeStaticContext().getStaticType();
+        if (staticType == null) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        if (staticType.getArity() != SequenceType.Arity.One) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        if (!NATIVE_SCALAR_TYPES.contains(fieldType)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        ItemType columnItemType = TypeMappings.getItemTypeFromDataFrameDataType(fieldType);
+        if (!staticType.getItemType().equals(columnItemType)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        return VariableReferenceIterator.generateNativeColumn(context, field, SequenceType.Arity.One, escapeBackticks);
     }
 
     @Override

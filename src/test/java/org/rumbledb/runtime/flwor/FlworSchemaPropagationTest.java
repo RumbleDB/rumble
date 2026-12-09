@@ -20,9 +20,11 @@ import java.util.*;
 
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -382,6 +384,27 @@ class FlworSchemaPropagationTest {
                 NativeClauseContext.NoNativeQuery,
                 optionalReference.generateNativeQuery(
                         new NativeClauseContext(FLWOR_CLAUSES.LET, filtered.schema(), dynamic)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "double, double, true",
+        "string, string, true",
+        "boolean, boolean, true",
+        "double, float, false",
+        "integer, int, false"
+    })
+    void nativeLetRequiresSupportedMatchingScalarTypes(String staticType, String sparkType, boolean supported) {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var schema = new StructType().add("x", sparkType);
+        var reference = new AtMostOneItemVariableReferenceIterator(X, context(config, ExecutionMode.LOCAL, staticType));
+        var result = reference.generateNativeQuery(
+                new NativeClauseContext(FLWOR_CLAUSES.LET, schema, new DynamicContext(config)));
+        if (supported) {
+            assertEquals(SequenceType.createSequenceType(staticType), result.getResultingType());
+        } else {
+            assertSame(NativeClauseContext.NoNativeQuery, result);
+        }
     }
 
     @Test
