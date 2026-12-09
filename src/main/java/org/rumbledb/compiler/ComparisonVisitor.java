@@ -183,6 +183,28 @@ public class ComparisonVisitor extends CloneVisitor {
             functionCallExpression.setStaticContext(expression.getStaticContext());
             return functionCallExpression;
         }
+        if (leftChild.getStaticSequenceType().getArity().isSubtypeOf(SequenceType.Arity.OneOrZero)
+                && rightChild.getStaticSequenceType().getArity().isSubtypeOf(SequenceType.Arity.OneOrZero)
+                && isKnownTypedAtomic(leftChild)
+                && isKnownTypedAtomic(rightChild)) {
+            ComparisonExpression valueComparison = new ComparisonExpression(
+                    leftChild,
+                    rightChild,
+                    expression.getComparisonOperator().getCorrespondingValueComparison(),
+                    expression.getMetadata());
+            valueComparison.setStaticSequenceType(
+                    new SequenceType(BuiltinTypesCatalogue.booleanItem, SequenceType.Arity.OneOrZero));
+            valueComparison.setStaticContext(expression.getStaticContext());
+
+            // General comparisons return false when an operand is empty.
+            FunctionCallExpression result = new FunctionCallExpression(
+                    Name.createVariableInDefaultBuiltinFunctionNamespace("boolean"),
+                    Collections.singletonList(valueComparison),
+                    expression.getMetadata());
+            result.setStaticSequenceType(expression.getStaticSequenceType());
+            result.setStaticContext(expression.getStaticContext());
+            return result;
+        }
         // otherwise, use ([left op right, false][[1]])
         ComparisonExpression comparisonExpression = new ComparisonExpression(
                 leftChild, rightChild, expression.getComparisonOperator(), expression.getMetadata());
