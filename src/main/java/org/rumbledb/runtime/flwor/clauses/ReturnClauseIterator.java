@@ -391,7 +391,8 @@ public class ReturnClauseIterator extends ItemRuntimePlan
         if (nativeClauseContext.getView() == null) {
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!(nativeClauseContext.getSchema() instanceof StructType schema)) {
+        StructType schema = nativeClauseContext.getInputSchema();
+        if (schema == null) {
             return NativeClauseContext.NoNativeQuery;
         }
         String rowIdField = nativeClauseContext.addVariable().toString();
@@ -404,7 +405,7 @@ public class ReturnClauseIterator extends ItemRuntimePlan
                 rowIdField,
                 nativeClauseContext.getView()));
         // update schema
-        subQueryContext.setSchema(((StructType) subQueryContext.getSchema()).add(rowIdField, DataTypes.IntegerType));
+        subQueryContext.setInputSchema(subQueryContext.getInputSchema().add(rowIdField, DataTypes.IntegerType));
         subQueryContext.setRowId(rowIdField);
         // get child query
         NativeClauseContext childContext = NativeQueryRuntimePlan.generate(this.child, subQueryContext);
@@ -517,14 +518,18 @@ public class ReturnClauseIterator extends ItemRuntimePlan
         } else {
             resultType = expressionContext.getResultingType();
         }
-        nativeClauseContext.setSchema(((StructType) nativeClauseContext.getSchema())
+        nativeClauseContext.setInputSchema(nativeClauseContext
+                .getInputSchema()
                 .add(
                         resultColumnName,
                         TypeMappings.getDataFrameDataTypeFromItemType(
                                 expressionContext.getResultingType().getItemType(), this.getRuntimeStaticContext())));
         nativeClauseContext.setView(resultingQuery);
         resultColumnName = "`" + resultColumnName + "`";
-        return new NativeClauseContext(nativeClauseContext, resultColumnName, resultType);
+        NativeClauseContext result = new NativeClauseContext(nativeClauseContext, resultColumnName, resultType);
+        result.setOutputSchema(
+                nativeClauseContext.getInputSchema().apply(resultColumnName).dataType());
+        return result;
     }
 
     @Override

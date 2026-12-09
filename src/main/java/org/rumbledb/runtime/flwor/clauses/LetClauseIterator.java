@@ -911,7 +911,7 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
         }
         String variableName = nativeClauseContext.addVariable(this.variableName).toString();
         List<FlworDataFrameColumn> allColumns =
-                FlworDataFrameUtils.getColumns((StructType) nativeClauseContext.getSchema(), null, null, null);
+                FlworDataFrameUtils.getColumns(nativeClauseContext.getInputSchema(), null, null, null);
         if (SequenceType.Arity.OneOrMore.isSubtypeOf(
                 expressionContext.getResultingType().getArity())) {
             variableName = variableName + ".sequence";
@@ -923,7 +923,8 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                 variableName,
                 expressionContext.getView());
         NativeClauseContext letClauseContext = new NativeClauseContext(nativeClauseContext);
-        letClauseContext.setSchema(((StructType) letClauseContext.getSchema())
+        letClauseContext.setInputSchema(letClauseContext
+                .getInputSchema()
                 .add(
                         variableName,
                         TypeMappings.getDataFrameDataTypeFromItemType(

@@ -64,14 +64,27 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext context) {
         Name name = context.getVariable(this.variableName);
-        if (!(context.getSchema() instanceof StructType schema)) {
+        StructType schema = context.getInputSchema();
+        if (schema == null) {
             return NativeClauseContext.NoNativeQuery;
         }
         if (name.equals(Name.CONTEXT_ITEM)) {
             return NativeClauseContext.NoNativeQuery;
         }
         if (!FlworDataFrameUtils.hasColumnForVariable(schema, name)) {
-            return NativeClauseContext.NoNativeQuery;
+            if (!name.equals(this.variableName)) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            DynamicContext dynamicContext = context.getContext();
+            if (dynamicContext == null) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            Item item = dynamicContext.getVariableValues().getLocalSingleton(this.variableName);
+            // FloatItem emits a typed SQL literal and declines values without a supported literal.
+            if (item == null || !item.isFloat()) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            return item.generateNativeQuery(context);
         }
         if (!FlworDataFrameUtils.isVariableAvailableAsNativeItem(schema, name)) {
             return NativeClauseContext.NoNativeQuery;

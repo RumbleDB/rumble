@@ -69,8 +69,8 @@ public class ContextExpressionIterator extends AbstractAtMostOneItemRuntimePlan 
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
-        DataType schema = nativeClauseContext.getSchema();
-        if (!(schema instanceof StructType structSchema)) {
+        StructType structSchema = nativeClauseContext.getInputSchema();
+        if (structSchema == null) {
             return NativeClauseContext.NoNativeQuery;
         }
         // check if name is in the schema
@@ -84,9 +84,11 @@ public class ContextExpressionIterator extends AbstractAtMostOneItemRuntimePlan 
                 structSchema.fields()[structSchema.fieldIndex(SparkSessionManager.nonObjectJSONiqItemColumnName)];
         DataType fieldType = field.dataType();
         ItemType variableType = TypeMappings.getItemTypeFromDataFrameDataType(fieldType);
-        return new NativeClauseContext(
+        NativeClauseContext result = new NativeClauseContext(
                 nativeClauseContext,
                 "`" + SparkSessionManager.nonObjectJSONiqItemColumnName + "`",
                 new SequenceType(variableType, SequenceType.Arity.One));
+        result.setOutputSchema(fieldType);
+        return result;
     }
 }

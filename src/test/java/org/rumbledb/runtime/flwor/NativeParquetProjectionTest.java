@@ -25,12 +25,42 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.rumbledb.api.Rumble;
 import org.rumbledb.config.RumbleConfiguration;
 import org.rumbledb.spark.SparkSessionManager;
 
 class NativeParquetProjectionTest {
+
+    @Test
+    void optionalGeneralComparisonUsesNativeSqlAndReturnsFalseForMissingValues(@TempDir Path directory) {
+        String parquet = directory.resolve("values.parquet").toUri().toString();
+        SparkSessionManager.getInstance()
+                .getOrCreateSession()
+                .sql(
+                        "SELECT CAST(42 AS FLOAT) AS pt UNION ALL SELECT CAST(20 AS FLOAT) UNION ALL SELECT CAST(NULL AS FLOAT)")
+                .write()
+                .parquet(parquet);
+        String query =
+                """
+                    for $row in parquet-file("%s")
+                    return $row.pt > 40
+                    """
+                        .formatted(parquet);
+
+        Dataset<Row> result = new Rumble(RumbleConfiguration.defaultConfiguration())
+                .runQuery(query)
+                .getAsDataFrame();
+        String plan = result.queryExecution().optimizedPlan().toString();
+        assertTrue(plan.contains("coalesce("), plan);
+        assertEquals(
+                List.of(false, false, true),
+                result.collectAsList().stream()
+                        .map(row -> row.getBoolean(0))
+                        .sorted()
+                        .toList());
+    }
 
     @Test
     void nestedLookupStaysInTheDataFrameAndSkipsMissingFields(@TempDir Path directory) {

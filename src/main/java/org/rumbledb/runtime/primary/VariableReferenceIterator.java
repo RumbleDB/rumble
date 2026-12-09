@@ -78,8 +78,8 @@ public class VariableReferenceIterator extends ItemRuntimePlan
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
         Name name = nativeClauseContext.getVariable(this.variableName);
-        DataType schema = nativeClauseContext.getSchema();
-        if (!(schema instanceof StructType structSchema)) {
+        StructType structSchema = nativeClauseContext.getInputSchema();
+        if (structSchema == null) {
             return NativeClauseContext.NoNativeQuery;
         }
         // check if name is in the schema
@@ -132,7 +132,7 @@ public class VariableReferenceIterator extends ItemRuntimePlan
             NativeClauseContext context, StructField field, SequenceType resultingType, boolean escapeBackticks) {
         NativeClauseContext newContext = new NativeClauseContext(
                 context, FlworDataFrameUtils.quoteIdentifier(field.name(), escapeBackticks), resultingType);
-        newContext.setSchema(field.dataType());
+        newContext.setOutputSchema(field.dataType());
         return newContext;
     }
 

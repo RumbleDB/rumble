@@ -731,13 +731,13 @@ public class GroupByClauseIterator extends TupleRuntimePlan implements DataFrame
             }
         }
         List<FlworDataFrameColumn> dfColumns =
-                FlworDataFrameUtils.getColumns((StructType) nativeClauseContext.getSchema(), null, null, null);
+                FlworDataFrameUtils.getColumns(nativeClauseContext.getInputSchema(), null, null, null);
         NativeClauseContext childContext = NativeQueryRuntimePlan.generate(this.child, nativeClauseContext);
         if (childContext == NativeClauseContext.NoNativeQuery) {
             return NativeClauseContext.NoNativeQuery;
         }
         List<FlworDataFrameColumn> allColumns =
-                FlworDataFrameUtils.getColumns((StructType) childContext.getSchema(), null, null, null);
+                FlworDataFrameUtils.getColumns(childContext.getInputSchema(), null, null, null);
         String view = childContext.getView();
         childContext.setView(null);
         // get all variables, get expressions for grouping
@@ -753,7 +753,8 @@ public class GroupByClauseIterator extends TupleRuntimePlan implements DataFrame
                 }
                 Name name = childContext.addVariable(expression.getVariableName());
                 bindingColumns.put(name, expressionContext.getResultingQuery());
-                childContext.setSchema(((StructType) childContext.getSchema())
+                childContext.setInputSchema(childContext
+                        .getInputSchema()
                         .add(
                                 name.toString(),
                                 TypeMappings.getDataFrameDataTypeFromItemType(
@@ -761,7 +762,7 @@ public class GroupByClauseIterator extends TupleRuntimePlan implements DataFrame
                 groupingVars.add(name.toString());
             } else {
                 Name name = childContext.getVariable(expression.getVariableName());
-                if (!FlworDataFrameUtils.hasColumnForVariable((StructType) childContext.getSchema(), name)) {
+                if (!FlworDataFrameUtils.hasColumnForVariable(childContext.getInputSchema(), name)) {
                     throw new InvalidGroupVariableException(
                             "Variable "
                                     + name
@@ -782,15 +783,15 @@ public class GroupByClauseIterator extends TupleRuntimePlan implements DataFrame
                                     entry.getValue(), entry.getKey().toString()))
                             .collect(Collectors.joining(", ")),
                     view);
-            allColumns = FlworDataFrameUtils.getColumns((StructType) childContext.getSchema(), null, null, null);
+            allColumns = FlworDataFrameUtils.getColumns(childContext.getInputSchema(), null, null, null);
         }
         // create aggregation for each column
         List<String> selectionStrings = new ArrayList<>();
         String conditionString = childContext.getConditionalColumns().stream()
                 .map(name -> "`" + name + "`")
                 .collect(Collectors.joining(" and "));
-        StructType ungroupedSchema = (StructType) childContext.getSchema();
-        StructType newSchema = (StructType) nativeClauseContext.getSchema();
+        StructType ungroupedSchema = childContext.getInputSchema();
+        StructType newSchema = nativeClauseContext.getInputSchema();
         for (FlworDataFrameColumn column : allColumns) {
             // group by doesn't preserve ordering
             if (nativeClauseContext.getSortingColumns().containsKey(column.getColumnName())) {
@@ -851,7 +852,7 @@ public class GroupByClauseIterator extends TupleRuntimePlan implements DataFrame
         childContext.clearConditionalColumns();
         childContext.clearSortingColumns();
         childContext.setGrouped(true);
-        childContext.setSchema(newSchema);
+        childContext.setInputSchema(newSchema);
         String groupingString = String.format(
                 "select %s from (%s) group by %s",
                 String.join(",", selectionStrings),
