@@ -18,6 +18,7 @@ package org.rumbledb.runtime.flwor;
 import java.nio.file.Path;
 import java.util.*;
 
+import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
@@ -33,6 +34,7 @@ import org.rumbledb.config.RumbleConfiguration;
 import org.rumbledb.context.*;
 import org.rumbledb.exceptions.ExceptionMetadata;
 import org.rumbledb.expressions.ExecutionMode;
+import org.rumbledb.expressions.comparison.ComparisonExpression.ComparisonOperator;
 import org.rumbledb.expressions.flowr.FLWOR_CLAUSES;
 import org.rumbledb.expressions.flowr.OrderByClauseSortingKey;
 import org.rumbledb.items.ItemFactory;
@@ -44,6 +46,7 @@ import org.rumbledb.runtime.flwor.clauses.*;
 import org.rumbledb.runtime.flwor.expression.*;
 import org.rumbledb.runtime.flwor.tuple.FlworTuple;
 import org.rumbledb.runtime.functions.sequences.value.DistinctValuesFunctionIterator;
+import org.rumbledb.runtime.misc.ComparisonIterator;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
 import org.rumbledb.runtime.primary.AtMostOneItemVariableReferenceIterator;
 import org.rumbledb.runtime.primary.IntegerRuntimeIterator;
@@ -335,6 +338,68 @@ class FlworSchemaPropagationTest {
         assertNotNull(result, "The test must exercise native SQL, not a fallback");
         assertEquals(SequenceType.createSequenceType("int"), result.getVariableType(X));
         assertEquals(3, result.getDataFrame().count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nativeComparisonUsesInputBindingsForBothOperands(boolean capturedRightOperand) {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        RuntimeStaticContext floatContext = context(config, ExecutionMode.LOCAL, "float");
+        DynamicContext outer = new DynamicContext(config);
+        var rows = spark.range(3).selectExpr("CAST(id AS FLOAT) AS x", "CAST(1 AS FLOAT) AS y");
+        if (capturedRightOperand) {
+            outer.getVariableValues()
+                    .addVariableValue(Y, List.of(ItemFactory.getInstance().createFloatItem(1f)));
+            rows = rows.select("x");
+        }
+        FLWORSchema bindings = new FLWORSchema();
+        bindings.replaceVariable(
+                X, floatContext.getStaticType(), FlworDataFrameUtils.getColumnBindings(X, rows.schema()));
+        if (!capturedRightOperand) {
+            bindings.replaceVariable(
+                    Y, floatContext.getStaticType(), FlworDataFrameUtils.getColumnBindings(Y, rows.schema()));
+        }
+
+        var comparison = new ComparisonIterator(
+                new AtMostOneItemVariableReferenceIterator(X, floatContext),
+                new AtMostOneItemVariableReferenceIterator(Y, floatContext),
+                ComparisonOperator.VC_LT,
+                context(config, ExecutionMode.LOCAL, "boolean"));
+        var result = WhereClauseIterator.tryNativeQuery(
+                new FlworDataFrame(rows, bindings),
+                comparison,
+                new DynamicContext(outer),
+                ExceptionMetadata.EMPTY_METADATA);
+        assertNotNull(result);
+        assertEquals(
+                List.of(0f),
+                result.getDataFrame().select("x").collectAsList().stream()
+                        .map(row -> row.getFloat(0))
+                        .toList());
+    }
+
+    @Test
+    void nativeLocalReferenceDeclinesUnsupportedBindings() {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var parent = new DynamicContext(config);
+        var value = ItemFactory.getInstance().createFloatItem(1f);
+        parent.getVariableValues().addVariableValue(Y, List.of(value));
+        var child = new DynamicContext(parent);
+        var nativeContext = new NativeClauseContext(FLWOR_CLAUSES.LET, new StructType(), child);
+        var reference = new AtMostOneItemVariableReferenceIterator(Y, context(config, ExecutionMode.LOCAL, "float?"));
+
+        child.getVariableValues().addVariableValue(Y, List.of());
+        assertSame(NativeClauseContext.NoNativeQuery, reference.generateNativeQuery(nativeContext));
+        child.getVariableValues().addVariableValue(Y, List.of(value, value));
+        assertSame(NativeClauseContext.NoNativeQuery, reference.generateNativeQuery(nativeContext));
+        child.getVariableValues()
+                .addVariableValue(Y, List.of(ItemFactory.getInstance().createFloatItem(Float.NaN)));
+        assertSame(NativeClauseContext.NoNativeQuery, reference.generateNativeQuery(nativeContext));
+        child.getVariableValues().removeVariable(Y);
+        var distributed =
+                JavaSparkContext.fromSparkContext(spark.sparkContext()).parallelize(List.of(value));
+        child.getVariableValues().addVariableValue(Y, distributed);
+        assertSame(NativeClauseContext.NoNativeQuery, reference.generateNativeQuery(nativeContext));
     }
 
     @Test

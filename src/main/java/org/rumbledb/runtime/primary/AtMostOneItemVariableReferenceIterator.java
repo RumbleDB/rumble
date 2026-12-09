@@ -71,7 +71,23 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
             return NativeClauseContext.NoNativeQuery;
         }
         if (!FlworDataFrameUtils.hasColumnForVariable(schema, name)) {
-            return NativeClauseContext.NoNativeQuery;
+            if (!name.equals(this.variableName)) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            DynamicContext dynamicContext = context.getContext();
+            if (dynamicContext == null) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            List<Item> items = dynamicContext.getVariableValues().getLocalBinding(this.variableName);
+            if (items == null || items.size() != 1) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            Item item = items.get(0);
+            // FloatItem emits a typed SQL literal and declines values without a supported literal.
+            if (item == null || !item.isFloat()) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            return item.generateNativeQuery(context);
         }
         if (!FlworDataFrameUtils.isVariableAvailableAsNativeItem(schema, name)) {
             return NativeClauseContext.NoNativeQuery;

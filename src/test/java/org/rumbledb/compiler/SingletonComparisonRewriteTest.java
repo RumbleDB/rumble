@@ -28,10 +28,13 @@ import org.rumbledb.api.Rumble;
 import org.rumbledb.bindings.ExternalBindings;
 import org.rumbledb.config.CompilationConfiguration;
 import org.rumbledb.config.RumbleConfiguration;
+import org.rumbledb.context.Name;
 import org.rumbledb.expressions.Expression;
 import org.rumbledb.expressions.comparison.ComparisonExpression;
 import org.rumbledb.expressions.comparison.ComparisonExpression.ComparisonOperator;
 import org.rumbledb.expressions.postfix.FilterExpression;
+import org.rumbledb.expressions.primary.FunctionCallExpression;
+import org.rumbledb.types.SequenceType;
 
 class SingletonComparisonRewriteTest {
 
@@ -73,8 +76,41 @@ class SingletonComparisonRewriteTest {
                     declare variable $value as xs:integer? external := ();
                     $value > 1
                     """;
-        assertInstanceOf(FilterExpression.class, compile(query));
+        assertOptionalValueComparison(query);
         assertFalse(evaluate(query));
+    }
+
+    @Test
+    void testsBothSidesOfAnOptionalComparison() {
+        String declarations = "declare variable $left as xs:integer? external := 3;\n"
+                + "declare variable $right as xs:integer? external := %s;\n";
+        String comparison = "$left > $right";
+        String trueQuery = declarations.formatted("2") + comparison;
+        assertOptionalValueComparison(trueQuery);
+        assertTrue(evaluate(trueQuery));
+        assertFalse(evaluate(declarations.formatted("4") + comparison));
+        assertFalse(evaluate(declarations.formatted("()") + comparison));
+    }
+
+    @Test
+    void keepsTheOptionalGeneralComparisonWhenAnOperandCanStillBeUntyped() {
+        String query =
+                """
+                    declare variable $value as xs:anyAtomicType? external := xs:untypedAtomic('12');
+                    $value > 2
+                    """;
+        assertInstanceOf(FilterExpression.class, compile(query));
+        assertTrue(evaluate(query));
+    }
+
+    private static void assertOptionalValueComparison(String query) {
+        var booleanCall = assertInstanceOf(FunctionCallExpression.class, compile(query));
+        assertEquals(Name.createVariableInDefaultBuiltinFunctionNamespace("boolean"), booleanCall.getFunctionName());
+        var comparison = assertInstanceOf(
+                ComparisonExpression.class, booleanCall.getArguments().get(0));
+        assertEquals(ComparisonOperator.VC_GT, comparison.getComparisonOperator());
+        assertEquals(
+                SequenceType.Arity.OneOrZero, comparison.getStaticSequenceType().getArity());
     }
 
     private static ComparisonOperator comparisonOperator(String query) {

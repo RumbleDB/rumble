@@ -24,9 +24,13 @@ import org.rumbledb.context.RuntimeStaticContext;
 import org.rumbledb.items.ItemFactory;
 import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
 import org.rumbledb.runtime.EffectiveBooleanValue;
+import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
+import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
+import org.rumbledb.types.BuiltinTypesCatalogue;
+import org.rumbledb.types.SequenceType;
 
-public class BooleanFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
+public class BooleanFunctionIterator extends AbstractAtMostOneItemRuntimePlan implements NativeQueryRuntimePlan {
 
     @Serial
     private static final long serialVersionUID = 1L;
@@ -40,5 +44,21 @@ public class BooleanFunctionIterator extends AbstractAtMostOneItemRuntimePlan {
         ItemRuntimePlan iterator = this.getChild(0);
         boolean effectiveBooleanValue = EffectiveBooleanValue.evaluate(iterator, context);
         return ItemFactory.getInstance().createBooleanItem(effectiveBooleanValue);
+    }
+
+    @Override
+    public NativeClauseContext generateNativeQuery(NativeClauseContext context) {
+        NativeClauseContext argument = NativeQueryRuntimePlan.generate(this.getChild(0), context);
+        if (argument == NativeClauseContext.NoNativeQuery) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        SequenceType type = argument.getResultingType();
+        if (type == null || !type.isSubtypeOf(SequenceType.createSequenceType("boolean?"))) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        return new NativeClauseContext(
+                argument,
+                "COALESCE(" + argument.getResultingQuery() + ", FALSE)",
+                new SequenceType(BuiltinTypesCatalogue.booleanItem));
     }
 }
