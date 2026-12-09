@@ -27,10 +27,12 @@ import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.Name;
 import org.rumbledb.context.RuntimeStaticContext;
+import org.rumbledb.expressions.flowr.FLWOR_CLAUSES;
 import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
 import org.rumbledb.runtime.flwor.FlworDataFrameUtils;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
+import org.rumbledb.types.BuiltinTypesCatalogue;
 import org.rumbledb.types.SequenceType;
 
 public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneItemRuntimePlan
@@ -68,11 +70,17 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
         SequenceType.Arity arity;
         if (field.dataType() instanceof StructType) {
             arity = SequenceType.Arity.OneOrZero;
-        } else if (field.dataType().equals(DataTypes.FloatType)
-                && context.hasNonNullSingletonBinding(this.variableName, field)) {
-            arity = SequenceType.Arity.One;
         } else {
-            return NativeClauseContext.NoNativeQuery;
+            // Parquet can keep a column nullable even when the JSONiq binding has exactly one item.
+            SequenceType staticType = getRuntimeStaticContext().getStaticType();
+            if (context.getClauseType() != FLWOR_CLAUSES.LET
+                    || !field.dataType().equals(DataTypes.FloatType)
+                    || staticType == null
+                    || staticType.getArity() != SequenceType.Arity.One
+                    || !staticType.getItemType().equals(BuiltinTypesCatalogue.floatItem)) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            arity = SequenceType.Arity.One;
         }
         return VariableReferenceIterator.generateNativeColumn(
                 context, field, arity, getConfiguration().runtime().escapeBackticks());

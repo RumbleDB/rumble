@@ -336,7 +336,7 @@ class FlworSchemaPropagationTest {
     }
 
     @Test
-    void nativeLetUsesNonNullFloatSingletonFromFilteredParquetColumn(@TempDir Path directory) {
+    void nativeLetUsesStaticFloatSingletonFromFilteredParquetColumn(@TempDir Path directory) {
         RumbleConfiguration config = RumbleConfiguration.builder()
                 .configureRuntime(r -> r.useNativeExecution(true))
                 .build();
@@ -347,8 +347,7 @@ class FlworSchemaPropagationTest {
         spark.sql("SELECT CAST(42 AS FLOAT) AS x UNION ALL SELECT CAST(NULL AS FLOAT)")
                 .write()
                 .parquet(parquet);
-        var input = spark.read().parquet(parquet);
-        var filtered = input.where("x IS NOT NULL");
+        var filtered = spark.read().parquet(parquet).where("x IS NOT NULL");
         assertTrue(filtered.schema().apply("x").nullable());
         FLWORSchema bindings = new FLWORSchema();
         var column =
@@ -377,13 +376,12 @@ class FlworSchemaPropagationTest {
                         .map(row -> row.getFloat(0))
                         .toList());
 
+        var optionalReference =
+                new AtMostOneItemVariableReferenceIterator(X, context(config, ExecutionMode.LOCAL, "float?"));
         assertSame(
                 NativeClauseContext.NoNativeQuery,
-                reference.generateNativeQuery(new NativeClauseContext(FLWOR_CLAUSES.LET, input, dynamic, bindings)));
-        bindings.setVariableType(X, SequenceType.createSequenceType("float?"));
-        assertSame(
-                NativeClauseContext.NoNativeQuery,
-                reference.generateNativeQuery(new NativeClauseContext(FLWOR_CLAUSES.LET, filtered, dynamic, bindings)));
+                optionalReference.generateNativeQuery(
+                        new NativeClauseContext(FLWOR_CLAUSES.LET, filtered.schema(), dynamic)));
     }
 
     @Test

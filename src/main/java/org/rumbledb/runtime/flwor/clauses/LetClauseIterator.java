@@ -221,8 +221,7 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                 return getDataFrameAsJoin(context, this.outputTupleProjection, df);
             }
 
-            FLWORSchema inputBindings = df.getSchema();
-            FLWORSchema outputSchema = new FLWORSchema(inputBindings);
+            FLWORSchema outputSchema = df.getSchema();
             outputSchema.removeVariable(this.variableName);
             outputSchema = outputSchema.project(this.outputTupleProjection, true);
             Dataset<Row> result = bindLetVariableInDataFrame(
@@ -237,8 +236,7 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                     this.outputTupleProjection,
                     false,
                     getConfiguration(),
-                    outputSchema.getColumns(),
-                    inputBindings);
+                    outputSchema.getColumns());
 
             outputSchema.replaceVariable(
                     this.variableName,
@@ -631,32 +629,6 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
             boolean hash,
             RumbleConfiguration conf,
             List<FlworDataFrameColumn> selectedColumns) {
-        return bindLetVariableInDataFrame(
-                dataFrame,
-                newVariableName,
-                sequenceType,
-                newVariableExpression,
-                context,
-                variablesInInputTuple,
-                outputTupleVariableDependencies,
-                hash,
-                conf,
-                selectedColumns,
-                null);
-    }
-
-    private static Dataset<Row> bindLetVariableInDataFrame(
-            Dataset<Row> dataFrame,
-            Name newVariableName,
-            SequenceType sequenceType,
-            ItemRuntimePlan newVariableExpression,
-            DynamicContext context,
-            List<Name> variablesInInputTuple,
-            Map<Name, DynamicContext.VariableDependency> outputTupleVariableDependencies,
-            boolean hash,
-            RumbleConfiguration conf,
-            List<FlworDataFrameColumn> selectedColumns,
-            FLWORSchema inputBindings) {
         StructType inputSchema = dataFrame.schema();
         // inputSchema.printTreeString();
 
@@ -674,13 +646,7 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
             Dataset<Row> nativeQueryResult = null;
             if (conf.runtime().useNativeExecution()) {
                 nativeQueryResult = tryNativeQuery(
-                        dataFrame,
-                        newVariableName,
-                        newVariableExpression,
-                        allColumns,
-                        inputSchema,
-                        context,
-                        inputBindings);
+                        dataFrame, newVariableName, newVariableExpression, allColumns, inputSchema, context);
             }
 
             if (nativeQueryResult != null) {
@@ -840,21 +806,8 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
             List<FlworDataFrameColumn> allColumns,
             StructType inputSchema,
             DynamicContext context) {
-        return tryNativeQuery(dataFrame, newVariableName, iterator, allColumns, inputSchema, context, null);
-    }
-
-    private static Dataset<Row> tryNativeQuery(
-            Dataset<Row> dataFrame,
-            Name newVariableName,
-            ItemRuntimePlan iterator,
-            List<FlworDataFrameColumn> allColumns,
-            StructType inputSchema,
-            DynamicContext context,
-            FLWORSchema inputBindings) {
         String input = FlworDataFrameUtils.createTempView(dataFrame);
-        NativeClauseContext letContext = inputBindings == null
-                ? new NativeClauseContext(FLWOR_CLAUSES.LET, inputSchema, context)
-                : new NativeClauseContext(FLWOR_CLAUSES.LET, dataFrame, context, inputBindings);
+        NativeClauseContext letContext = new NativeClauseContext(FLWOR_CLAUSES.LET, inputSchema, context);
         letContext.setView(input);
         NativeClauseContext nativeQuery = NativeQueryRuntimePlan.generate(iterator, letContext);
         if (nativeQuery == NativeClauseContext.NoNativeQuery) {
