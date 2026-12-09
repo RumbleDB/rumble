@@ -405,7 +405,8 @@ public class WhereClauseIterator extends TupleRuntimePlan implements DataFrameRu
         FLWORSchema outputSchema = dataFrame.getSchema();
         List<FlworDataFrameColumn> allColumns = outputSchema.getColumns();
         String input = FlworDataFrameUtils.createTempView(dataFrame.getDataFrame());
-        NativeClauseContext letContext = new NativeClauseContext(FLWOR_CLAUSES.WHERE, inputSchema, context);
+        NativeClauseContext letContext =
+                new NativeClauseContext(FLWOR_CLAUSES.WHERE, inputSchema, context, outputSchema);
         letContext.setView(input);
         NativeClauseContext nativeQuery = NativeQueryRuntimePlan.generate(iterator, letContext);
         if (nativeQuery == NativeClauseContext.NoNativeQuery) {

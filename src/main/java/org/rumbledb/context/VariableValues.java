@@ -205,6 +205,22 @@ public class VariableValues implements Serializable {
         this.localVariableCounts.put(varName, count);
     }
 
+    /**
+     * Returns the items of the visible local binding, including an empty list for an empty sequence.
+     * Returns null for an absent, uninitialized, distributed, or count-only binding.
+     * A binding in the current scope shadows the same name in an outer scope.
+     */
+    public List<Item> getLocalBinding(Name name) {
+        List<Item> value = this.localVariableValues.get(name);
+        if (value != null) {
+            return value;
+        }
+        if (containsLocally(this, name) || this.localVariableCounts.containsKey(name)) {
+            return null;
+        }
+        return canInherit(name) ? this.parent.getLocalBinding(name) : null;
+    }
+
     public List<Item> getLocalVariableValue(Name varName, ExceptionMetadata metadata) {
         List<Item> localValue = this.localVariableValues.get(varName);
         if (localValue != null) {

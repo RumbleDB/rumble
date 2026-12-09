@@ -236,7 +236,8 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                     this.outputTupleProjection,
                     false,
                     getConfiguration(),
-                    outputSchema.getColumns());
+                    outputSchema.getColumns(),
+                    df.getSchema());
 
             outputSchema.replaceVariable(
                     this.variableName,
@@ -424,7 +425,8 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                 parentProjection,
                 false,
                 getConfiguration(),
-                outputSchema.getColumns());
+                outputSchema.getColumns(),
+                childDF.getSchema());
 
         outputSchema.replaceVariable(
                 this.variableName,
@@ -615,6 +617,7 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                 outputTupleVariableDependencies,
                 hash,
                 conf,
+                null,
                 null);
     }
 
@@ -628,7 +631,8 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
             Map<Name, DynamicContext.VariableDependency> outputTupleVariableDependencies,
             boolean hash,
             RumbleConfiguration conf,
-            List<FlworDataFrameColumn> selectedColumns) {
+            List<FlworDataFrameColumn> selectedColumns,
+            FLWORSchema inputBindings) {
         StructType inputSchema = dataFrame.schema();
         // inputSchema.printTreeString();
 
@@ -645,8 +649,10 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
         if (!hash) {
             Dataset<Row> nativeQueryResult = null;
             if (conf.runtime().useNativeExecution()) {
-                nativeQueryResult = tryNativeQuery(
-                        dataFrame, newVariableName, newVariableExpression, allColumns, inputSchema, context);
+                NativeClauseContext letContext =
+                        new NativeClauseContext(FLWOR_CLAUSES.LET, inputSchema, context, inputBindings);
+                nativeQueryResult =
+                        tryNativeQuery(dataFrame, newVariableName, newVariableExpression, allColumns, letContext);
             }
 
             if (nativeQueryResult != null) {
@@ -806,9 +812,21 @@ public class LetClauseIterator extends TupleRuntimePlan implements DataFrameRunt
             List<FlworDataFrameColumn> allColumns,
             StructType inputSchema,
             DynamicContext context) {
-        String input = FlworDataFrameUtils.createTempView(dataFrame);
-        NativeClauseContext letContext = new NativeClauseContext(FLWOR_CLAUSES.LET, inputSchema, context);
-        letContext.setView(input);
+        return tryNativeQuery(
+                dataFrame,
+                newVariableName,
+                iterator,
+                allColumns,
+                new NativeClauseContext(FLWOR_CLAUSES.LET, inputSchema, context));
+    }
+
+    private static Dataset<Row> tryNativeQuery(
+            Dataset<Row> dataFrame,
+            Name newVariableName,
+            ItemRuntimePlan iterator,
+            List<FlworDataFrameColumn> allColumns,
+            NativeClauseContext letContext) {
+        letContext.setView(FlworDataFrameUtils.createTempView(dataFrame));
         NativeClauseContext nativeQuery = NativeQueryRuntimePlan.generate(iterator, letContext);
         if (nativeQuery == NativeClauseContext.NoNativeQuery) {
             return null;

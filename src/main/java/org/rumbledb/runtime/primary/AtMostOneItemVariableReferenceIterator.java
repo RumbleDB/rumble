@@ -17,8 +17,11 @@ package org.rumbledb.runtime.primary;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
+import org.apache.spark.sql.types.DataType;
+import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 
@@ -36,6 +39,11 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
         implements NativeQueryRuntimePlan {
 
     private static final long serialVersionUID = 1L;
+
+    // Exact numeric types require native arithmetic to handle overflow and precision.
+    private static final Set<DataType> NATIVE_SCALAR_TYPES =
+            Set.of(DataTypes.FloatType, DataTypes.DoubleType, DataTypes.StringType, DataTypes.BooleanType);
+
     private Name variableName;
 
     public AtMostOneItemVariableReferenceIterator(Name variableName, RuntimeStaticContext staticContext) {
@@ -56,22 +64,48 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext context) {
         Name name = context.getVariable(this.variableName);
-        if (!(context.getSchema() instanceof StructType schema)
-                || name.equals(Name.CONTEXT_ITEM)
-                || !FlworDataFrameUtils.hasColumnForVariable(schema, name)
-                || !FlworDataFrameUtils.isVariableAvailableAsNativeItem(schema, name)) {
+        if (!(context.getSchema() instanceof StructType schema)) {
             return NativeClauseContext.NoNativeQuery;
         }
+        if (name.equals(Name.CONTEXT_ITEM)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        if (!FlworDataFrameUtils.hasColumnForVariable(schema, name)) {
+            if (!name.equals(this.variableName)) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            DynamicContext dynamicContext = context.getContext();
+            if (dynamicContext == null) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            List<Item> items = dynamicContext.getVariableValues().getLocalBinding(this.variableName);
+            if (items == null || items.size() != 1) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            Item item = items.get(0);
+            // FloatItem emits a typed SQL literal and declines values without a supported literal.
+            if (item == null || !item.isFloat()) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            return item.generateNativeQuery(context);
+        }
+        if (!FlworDataFrameUtils.isVariableAvailableAsNativeItem(schema, name)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+
         StructField field = schema.apply(name.getLocalName());
-        // A struct supplies the schema that nested field lookups need for native translation.
-        if (!(field.dataType() instanceof StructType)) {
+        DataType fieldType = field.dataType();
+        if (!(fieldType instanceof StructType) && !NATIVE_SCALAR_TYPES.contains(fieldType)) {
             return NativeClauseContext.NoNativeQuery;
         }
+
+        SequenceType staticType = getRuntimeStaticContext().getStaticType();
+        SequenceType.Arity arity = staticType != null && staticType.getArity() == SequenceType.Arity.One
+                ? SequenceType.Arity.One
+                : SequenceType.Arity.OneOrZero;
+        SequenceType resultingType = new SequenceType(context.getNativeColumnItemType(this.variableName, field), arity);
         return VariableReferenceIterator.generateNativeColumn(
-                context,
-                field,
-                SequenceType.Arity.OneOrZero,
-                getConfiguration().runtime().escapeBackticks());
+                context, field, resultingType, getConfiguration().runtime().escapeBackticks());
     }
 
     @Override
