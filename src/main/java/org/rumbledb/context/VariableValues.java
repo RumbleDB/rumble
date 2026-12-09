@@ -206,21 +206,19 @@ public class VariableValues implements Serializable {
     }
 
     /**
-     * Returns the item in a locally bound singleton, or null if no such binding is visible.
-     * Distributed and count-only bindings shadow outer bindings without being evaluated.
+     * Returns the items of the visible local binding, including an empty list for an empty sequence.
+     * Returns null for an absent, uninitialized, distributed, or count-only binding.
+     * A binding in the current scope shadows the same name in an outer scope.
      */
-    public Item getLocalSingleton(Name name) {
+    public List<Item> getLocalBinding(Name name) {
         List<Item> value = this.localVariableValues.get(name);
         if (value != null) {
-            return value.size() == 1 ? value.get(0) : null;
+            return value;
         }
-        if (this.localVariableValues.containsKey(name)
-                || this.rddVariableValues.containsKey(name)
-                || this.dataFrameVariableValues.containsKey(name)
-                || this.localVariableCounts.containsKey(name)) {
+        if (containsLocally(this, name) || this.localVariableCounts.containsKey(name)) {
             return null;
         }
-        return canInherit(name) ? this.parent.getLocalSingleton(name) : null;
+        return canInherit(name) ? this.parent.getLocalBinding(name) : null;
     }
 
     public List<Item> getLocalVariableValue(Name varName, ExceptionMetadata metadata) {
