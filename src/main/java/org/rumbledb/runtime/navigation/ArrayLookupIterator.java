@@ -135,10 +135,8 @@ public class ArrayLookupIterator extends ItemRuntimePlan
             Map<Name, DynamicContext.VariableDependency> keyDependencies =
                     this.lookupIterator.getVariableDependencies();
             // we use nativeClauseContext that contains the top level schema
-            DataType schema = nativeClauseContext.getSchema();
-            StructType structSchema;
-            if (schema instanceof StructType structType) {
-                structSchema = structType;
+            StructType structSchema = nativeClauseContext.getInputSchema();
+            if (structSchema != null) {
                 if (Arrays.stream(structSchema.fieldNames())
                         .anyMatch(field -> keyDependencies.containsKey(Name.createVariableInNoNamespace(field)))) {
                     return NativeClauseContext.NoNativeQuery;
@@ -161,7 +159,10 @@ public class ArrayLookupIterator extends ItemRuntimePlan
                 return NativeClauseContext.NoNativeQuery;
             }
 
-            schema = newContext.getSchema();
+            DataType schema = newContext.getOutputSchema();
+            if (schema == null) {
+                return NativeClauseContext.NoNativeQuery;
+            }
             if (!(schema instanceof ArrayType arraySchema)) {
                 if (getConfiguration().analysis().enableStaticTyping()) {
                     throw new UnexpectedStaticTypeException(
@@ -176,7 +177,7 @@ public class ArrayLookupIterator extends ItemRuntimePlan
             }
             newContext.setResultingType(
                     new SequenceType(resultType.getArrayContentFacet(), SequenceType.Arity.OneOrZero));
-            newContext.setSchema(arraySchema.elementType());
+            newContext.setOutputSchema(arraySchema.elementType());
             newContext.setResultingQuery("get(" + newContext.getResultingQuery() + " ," + (lookup - 1) + ")");
         }
         return newContext;

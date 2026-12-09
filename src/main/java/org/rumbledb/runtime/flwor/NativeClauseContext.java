@@ -48,9 +48,15 @@ public class NativeClauseContext {
     @Getter
     private FLWOR_CLAUSES clauseType;
 
+    /** Row schema used to resolve references in the current SQL view. */
     @Setter
     @Getter
-    private DataType schema;
+    private StructType inputSchema;
+
+    /** Physical type of the generated SQL expression, when known. */
+    @Setter
+    @Getter
+    private DataType outputSchema;
 
     @Getter
     private DynamicContext context;
@@ -104,7 +110,7 @@ public class NativeClauseContext {
             FLWOR_CLAUSES clauseType, StructType schema, DynamicContext context, FLWORSchema inputBindings) {
         this.inputBindings = inputBindings;
         this.clauseType = clauseType;
-        this.schema = schema;
+        this.inputSchema = schema;
         this.context = context;
         this.resultingQuery = "";
         this.lateralViewPart = new ArrayList<>();
@@ -123,7 +129,8 @@ public class NativeClauseContext {
     public NativeClauseContext(NativeClauseContext sibling) {
         this.inputBindings = sibling.inputBindings;
         this.clauseType = sibling.clauseType;
-        this.schema = sibling.schema;
+        this.inputSchema = sibling.inputSchema;
+        this.outputSchema = sibling.outputSchema;
         this.context = sibling.context;
         this.resultingQuery = sibling.resultingQuery;
         this.lateralViewPart = sibling.lateralViewPart;
@@ -139,10 +146,11 @@ public class NativeClauseContext {
         this.grouped = sibling.grouped;
     }
 
+    /** Starts a new SQL expression in the sibling's row scope, without inheriting its result schema. */
     public NativeClauseContext(NativeClauseContext sibling, String newResultingQuery, SequenceType resultingType) {
         this.inputBindings = sibling.inputBindings;
         this.clauseType = sibling.clauseType;
-        this.schema = sibling.schema;
+        this.inputSchema = sibling.inputSchema;
         this.context = sibling.context;
         this.resultingQuery = newResultingQuery;
         this.lateralViewPart = sibling.lateralViewPart;
@@ -175,7 +183,7 @@ public class NativeClauseContext {
     }
 
     public NativeClauseContext createChild() {
-        StructType schema = new StructType(((StructType) this.schema).fields());
+        StructType schema = new StructType(this.inputSchema.fields());
         NativeClauseContext result =
                 new NativeClauseContext(FLWOR_CLAUSES.RETURN, schema, this.context, this.inputBindings);
         result.conditionalColumns = new ArrayList<>();
@@ -262,10 +270,11 @@ public class NativeClauseContext {
         sb.append("======================\n");
         sb.append("Query: " + this.resultingQuery + "\n");
         sb.append("Clause type: " + this.clauseType + "\n");
-        if (this.schema != null) {
-            sb.append("Schema: " + this.schema.toString() + "\n");
-        } else {
-            sb.append("No schema.\n");
+        if (this.inputSchema != null) {
+            sb.append("Input schema: " + this.inputSchema + "\n");
+        }
+        if (this.outputSchema != null) {
+            sb.append("Output schema: " + this.outputSchema + "\n");
         }
         if (this.context != null) {
             sb.append("Context: " + this.context.toString() + "\n");

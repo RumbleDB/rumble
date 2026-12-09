@@ -21,8 +21,6 @@ import java.math.BigInteger;
 import java.time.*;
 import java.util.Arrays;
 
-import org.apache.spark.sql.types.DataType;
-
 import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.Name;
@@ -598,15 +596,12 @@ public class ComparisonIterator extends AbstractAtMostOneItemRuntimePlan impleme
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
         if (this.comparisonOperator.isValueComparison()) {
-            DataType inputSchema = nativeClauseContext.getSchema();
             NativeClauseContext leftResult = NativeQueryRuntimePlan.generate(this.leftIterator, nativeClauseContext);
             if (leftResult == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }
-            // Both operands resolve references against the input tuple schema.
-            NativeClauseContext rightContext = new NativeClauseContext(leftResult, null, null);
-            rightContext.setSchema(inputSchema);
-            NativeClauseContext rightResult = NativeQueryRuntimePlan.generate(this.rightIterator, rightContext);
+            NativeClauseContext rightResult = NativeQueryRuntimePlan.generate(
+                    this.rightIterator, new NativeClauseContext(leftResult, null, null));
             if (rightResult == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }

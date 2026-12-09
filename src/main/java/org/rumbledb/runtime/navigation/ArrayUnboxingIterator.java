@@ -113,6 +113,9 @@ public class ArrayUnboxingIterator extends ItemRuntimePlan
             log.warn("Array unboxing on a DataFrame that does not an array type. Empty sequence returned.");
             return NativeClauseContext.NoNativeQuery;
         }
+        if (!(newContext.getOutputSchema() instanceof ArrayType arraySchema)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
         newContext.setResultingType(
                 new SequenceType(newContextType.getArrayContentFacet(), SequenceType.Arity.ZeroOrMore));
 
@@ -125,7 +128,7 @@ public class ArrayUnboxingIterator extends ItemRuntimePlan
             lateralViewPart.add(
                     "explode( arr" + lateralViewPart.size() + ".col" + newContext.getResultingQuery() + ")");
         }
-        newContext.setSchema(((ArrayType) newContext.getSchema()).elementType());
+        newContext.setOutputSchema(arraySchema.elementType());
         newContext.setResultingQuery(""); // dealt by for clause
         return newContext;
     }

@@ -1293,7 +1293,7 @@ public class ForClauseIterator extends TupleRuntimePlan implements DataFrameRunt
             }
             // get columns
             List<FlworDataFrameColumn> allColumns =
-                    FlworDataFrameUtils.getColumns((StructType) nativeClauseContext.getSchema(), null, null, null);
+                    FlworDataFrameUtils.getColumns(nativeClauseContext.getInputSchema(), null, null, null);
 
             Name variableName = nativeClauseContext.addVariable(this.variableName);
             // if the position is not named, create a unique name
@@ -1345,12 +1345,13 @@ public class ForClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                                         .getArrayContentFacet()
                                 : selectionContext.getResultingType().getItemType(),
                         this.getStaticContext());
-                selectionContext.setSchema(
-                        ((StructType) nativeClauseContext.getSchema()).add(variableName.toString(), resultingType));
-                selectionContext.setSchema(((StructType) selectionContext.getSchema())
+                selectionContext.setInputSchema(
+                        nativeClauseContext.getInputSchema().add(variableName.toString(), resultingType));
+                selectionContext.setInputSchema(selectionContext
+                        .getInputSchema()
                         .add(positionalVariableName.toString(), DataTypes.IntegerType));
-                selectionContext.setSchema(
-                        ((StructType) selectionContext.getSchema()).add(nullFilterColumn, DataTypes.BooleanType));
+                selectionContext.setInputSchema(
+                        selectionContext.getInputSchema().add(nullFilterColumn, DataTypes.BooleanType));
                 selectionContext.addPositionalVariableName(positionalVariableName);
                 selectionContext.setView(resultString);
                 selectionContext.addConditionalColumn(nullFilterColumn);
@@ -1372,12 +1373,13 @@ public class ForClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                         selectionContext.getResultingQuery());
                 DataType resultingType = TypeMappings.getDataFrameDataTypeFromItemType(
                         selectionContext.getResultingType().getItemType(), this.getStaticContext());
-                selectionContext.setSchema(
-                        ((StructType) nativeClauseContext.getSchema()).add(variableName.toString(), resultingType));
-                selectionContext.setSchema(((StructType) selectionContext.getSchema())
+                selectionContext.setInputSchema(
+                        nativeClauseContext.getInputSchema().add(variableName.toString(), resultingType));
+                selectionContext.setInputSchema(selectionContext
+                        .getInputSchema()
                         .add(positionalVariableName.toString(), DataTypes.IntegerType));
-                selectionContext.setSchema(
-                        ((StructType) selectionContext.getSchema()).add(nullFilterColumn, DataTypes.BooleanType));
+                selectionContext.setInputSchema(
+                        selectionContext.getInputSchema().add(nullFilterColumn, DataTypes.BooleanType));
                 selectionContext.addConditionalColumn(nullFilterColumn);
                 selectionContext.addPositionalVariableName(positionalVariableName);
                 selectionContext.setView(resultString);
@@ -1395,12 +1397,14 @@ public class ForClauseIterator extends TupleRuntimePlan implements DataFrameRunt
                         positionalVariableName,
                         selectionContext.getView());
                 NativeClauseContext letClauseContext = new NativeClauseContext(selectionContext);
-                letClauseContext.setSchema(((StructType) nativeClauseContext.getSchema())
+                letClauseContext.setInputSchema(nativeClauseContext
+                        .getInputSchema()
                         .add(
                                 variableName.toString(),
                                 TypeMappings.getDataFrameDataTypeFromItemType(
                                         selectionContext.getResultingType().getItemType(), this.getStaticContext())));
-                letClauseContext.setSchema(((StructType) letClauseContext.getSchema())
+                letClauseContext.setInputSchema(letClauseContext
+                        .getInputSchema()
                         .add(positionalVariableName.toString(), DataTypes.IntegerType));
                 letClauseContext.setView(resultString);
                 letClauseContext.setResultingQuery(null);

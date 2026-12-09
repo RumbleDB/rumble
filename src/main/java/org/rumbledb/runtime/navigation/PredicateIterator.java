@@ -293,8 +293,8 @@ public class PredicateIterator extends ItemRuntimePlan
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
-        if (!(this.iterator instanceof ArrayUnboxingIterator arrayUnboxingIterator)
-                || !(nativeClauseContext.getSchema() instanceof StructType tupleSchema)) {
+        StructType tupleSchema = nativeClauseContext.getInputSchema();
+        if (!(this.iterator instanceof ArrayUnboxingIterator arrayUnboxingIterator) || tupleSchema == null) {
             return NativeClauseContext.NoNativeQuery;
         }
         NativeClauseContext arrayReferenceQuery =
@@ -304,32 +304,33 @@ public class PredicateIterator extends ItemRuntimePlan
             return NativeClauseContext.NoNativeQuery;
         }
         // The predicate can reference the surrounding tuple and the current array element.
-        DataType elementType = arrayReferenceQuery.getSchema() instanceof ArrayType arrayType
+        DataType elementType = arrayReferenceQuery.getOutputSchema() instanceof ArrayType arrayType
                 ? arrayType.elementType()
                 : TypeMappings.getDataFrameDataTypeFromItemType(
                         arrayReferenceQuery.getResultingType().getItemType().getArrayContentFacet(),
                         this.staticContext);
-        arrayReferenceQuery.setSchema(tupleSchema.add(SparkSessionManager.nonObjectJSONiqItemColumnName, elementType));
-        FLWOR_CLAUSES previousType = arrayReferenceQuery.getClauseType();
-        arrayReferenceQuery.setClauseType(FLWOR_CLAUSES.FILTER);
-        NativeClauseContext filterQuery = NativeQueryRuntimePlan.generate(this.filter, arrayReferenceQuery);
+        NativeClauseContext filterContext = new NativeClauseContext(arrayReferenceQuery, null, null);
+        filterContext.setInputSchema(tupleSchema.add(SparkSessionManager.nonObjectJSONiqItemColumnName, elementType));
+        filterContext.setClauseType(FLWOR_CLAUSES.FILTER);
+        NativeClauseContext filterQuery = NativeQueryRuntimePlan.generate(this.filter, filterContext);
         if (filterQuery == NativeClauseContext.NoNativeQuery
                 || filterQuery.getResultingType().getItemType() != BuiltinTypesCatalogue.booleanItem) {
             return NativeClauseContext.NoNativeQuery;
         }
-        arrayReferenceQuery.setClauseType(previousType);
-        if (filterQuery != NativeClauseContext.NoNativeQuery) {
-            String resultingQuery = " explode ( filter ( "
-                    + arrayReferenceQuery.getResultingQuery()
-                    + ", "
-                    + "`"
-                    + SparkSessionManager.nonObjectJSONiqItemColumnName
-                    + "`"
-                    + " -> "
-                    + filterQuery.getResultingQuery()
-                    + " ) ) ";
-            return new NativeClauseContext(filterQuery, resultingQuery, arrayReferenceQuery.getResultingType());
-        }
-        return NativeClauseContext.NoNativeQuery;
+        String resultingQuery = " explode ( filter ( "
+                + arrayReferenceQuery.getResultingQuery()
+                + ", "
+                + "`"
+                + SparkSessionManager.nonObjectJSONiqItemColumnName
+                + "`"
+                + " -> "
+                + filterQuery.getResultingQuery()
+                + " ) ) ";
+        NativeClauseContext result =
+                new NativeClauseContext(filterQuery, resultingQuery, arrayReferenceQuery.getResultingType());
+        result.setInputSchema(tupleSchema);
+        result.setClauseType(nativeClauseContext.getClauseType());
+        result.setOutputSchema(elementType);
+        return result;
     }
 }

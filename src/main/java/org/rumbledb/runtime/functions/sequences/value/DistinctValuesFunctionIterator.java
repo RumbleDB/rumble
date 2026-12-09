@@ -108,8 +108,9 @@ public class DistinctValuesFunctionIterator extends ItemRuntimePlan
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
+        StructType schema = nativeClauseContext.getInputSchema();
         if (!(this.sequenceIterator instanceof VariableReferenceIterator variable)
-                || !(nativeClauseContext.getSchema() instanceof StructType schema)
+                || schema == null
                 || getCollationPlan() != null) {
             return NativeClauseContext.NoNativeQuery;
         }

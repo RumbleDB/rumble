@@ -24,7 +24,6 @@ import org.apache.spark.api.java.JavaRDD;
 import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
-import org.apache.spark.sql.types.ArrayType;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructField;
@@ -149,11 +148,11 @@ public class ObjectLookupIterator extends ItemRuntimePlan
         // in that case we switch over to UDF
         Map<Name, DynamicContext.VariableDependency> keyDependencies = this.lookupIterator.getVariableDependencies();
         // we use nativeClauseContext that contains the top level schema
-        DataType outerContextSchema = nativeClauseContext.getSchema();
+        StructType outerContextSchema = nativeClauseContext.getInputSchema();
         // if the right hand side depends on the tuple stream, we cannot turn this into a native SQL query.
-        if (outerContextSchema instanceof StructType structSchema) {
+        if (outerContextSchema != null) {
             for (Name n : keyDependencies.keySet()) {
-                if (FlworDataFrameUtils.hasColumnForVariable(structSchema, n)) {
+                if (FlworDataFrameUtils.hasColumnForVariable(outerContextSchema, n)) {
                     return NativeClauseContext.NoNativeQuery;
                 }
             }
@@ -172,29 +171,30 @@ public class ObjectLookupIterator extends ItemRuntimePlan
         NativeClauseContext newContext;
         if (nativeClauseContext.getClauseType().equals(FLWOR_CLAUSES.FILTER)
                 && (this.iterator instanceof ContextExpressionIterator)) {
-            leftSchema = (nativeClauseContext.getResultingType() != null)
-                    ? TypeMappings.getDataFrameDataTypeFromItemType(
-                            nativeClauseContext.getResultingType().getItemType(), this.staticContext)
-                    : outerContextSchema;
-            if (leftSchema instanceof StructType) {
-                newContext = new NativeClauseContext(nativeClauseContext, null, nativeClauseContext.getResultingType());
-            } else {
-                if (leftSchema instanceof ArrayType arrayType) {
-                    leftSchema = arrayType.elementType();
-                }
-                newContext = new NativeClauseContext(
-                        nativeClauseContext,
-                        "`" + SparkSessionManager.nonObjectJSONiqItemColumnName + "`",
-                        nativeClauseContext.getResultingType());
+            String focusColumn = SparkSessionManager.nonObjectJSONiqItemColumnName;
+            String focusQuery = null;
+            leftSchema = outerContextSchema;
+            if (outerContextSchema != null
+                    && FlworDataFrameUtils.hasColumnForVariable(outerContextSchema, Name.CONTEXT_ITEM)) {
+                leftSchema = outerContextSchema.apply(focusColumn).dataType();
+                focusQuery = FlworDataFrameUtils.quoteIdentifier(
+                        focusColumn, getConfiguration().runtime().escapeBackticks());
             }
+            newContext = new NativeClauseContext(
+                    nativeClauseContext,
+                    focusQuery,
+                    this.iterator.getRuntimeStaticContext().getStaticType());
         } else {
             newContext = NativeQueryRuntimePlan.generate(this.iterator, nativeClauseContext);
             if (newContext == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }
-            leftSchema = newContext.getSchema();
+            leftSchema = newContext.getOutputSchema();
         }
 
+        if (leftSchema == null) {
+            return NativeClauseContext.NoNativeQuery;
+        }
         // Schema lookup uses the original name; escaping applies only to SQL text.
         String key = lookupKey;
         String sequenceKey = key + SparkSessionManager.sequenceColumnName;
@@ -241,8 +241,9 @@ public class ObjectLookupIterator extends ItemRuntimePlan
             }
             newContext.setResultingType(new SequenceType(
                     TypeMappings.getItemTypeFromDataFrameDataType(field.dataType()), SequenceType.Arity.OneOrZero));
-            newContext.setSchema(field.dataType());
-        } else if (newContext.getResultingType().getItemType().isObjectItemType()
+            newContext.setOutputSchema(field.dataType());
+        } else if (newContext.getResultingType() != null
+                && newContext.getResultingType().getItemType().isObjectItemType()
                 && (newContext
                                 .getResultingType()
                                 .getItemType()
@@ -275,7 +276,7 @@ public class ObjectLookupIterator extends ItemRuntimePlan
             StructField field = structSchema.fields()[structSchema.fieldIndex(key)];
             newContext.setResultingType(new SequenceType(
                     TypeMappings.getItemTypeFromDataFrameDataType(field.dataType()), SequenceType.Arity.OneOrZero));
-            newContext.setSchema(field.dataType());
+            newContext.setOutputSchema(field.dataType());
         } else {
             if (this.lookupIterator instanceof StringRuntimeIterator) {
                 log.warn("Object lookup on a DataFrame that does not have this column. Empty sequence returned.");

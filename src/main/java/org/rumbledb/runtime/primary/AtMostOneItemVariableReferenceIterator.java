@@ -64,7 +64,8 @@ public class AtMostOneItemVariableReferenceIterator extends AbstractAtMostOneIte
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext context) {
         Name name = context.getVariable(this.variableName);
-        if (!(context.getSchema() instanceof StructType schema)) {
+        StructType schema = context.getInputSchema();
+        if (schema == null) {
             return NativeClauseContext.NoNativeQuery;
         }
         if (name.equals(Name.CONTEXT_ITEM)) {

@@ -41,6 +41,7 @@ import org.rumbledb.items.ItemFactory;
 import org.rumbledb.runtime.ConstantRuntimeIterator;
 import org.rumbledb.runtime.TupleRuntimePlan;
 import org.rumbledb.runtime.arithmetics.AdditiveOperationIterator;
+import org.rumbledb.runtime.control.AtMostOneItemIfRuntimeIterator;
 import org.rumbledb.runtime.cursor.Cursor;
 import org.rumbledb.runtime.flwor.clauses.*;
 import org.rumbledb.runtime.flwor.expression.*;
@@ -48,6 +49,7 @@ import org.rumbledb.runtime.flwor.tuple.FlworTuple;
 import org.rumbledb.runtime.functions.sequences.value.DistinctValuesFunctionIterator;
 import org.rumbledb.runtime.misc.ComparisonIterator;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
+import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
 import org.rumbledb.runtime.primary.AtMostOneItemVariableReferenceIterator;
 import org.rumbledb.runtime.primary.IntegerRuntimeIterator;
 import org.rumbledb.runtime.primary.VariableReferenceIterator;
@@ -379,6 +381,38 @@ class FlworSchemaPropagationTest {
     }
 
     @Test
+    void nativeIfBranchesUseTheInputRowSchema() {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var inputSchema = new StructType()
+                .add("n", DataTypes.BooleanType)
+                .add("x", DataTypes.FloatType)
+                .add("y", DataTypes.FloatType);
+        var condition = new AtMostOneItemVariableReferenceIterator(N, context(config, ExecutionMode.LOCAL, "boolean"));
+        RuntimeStaticContext floatContext = context(config, ExecutionMode.LOCAL, "float");
+        var conditional = new AtMostOneItemIfRuntimeIterator(
+                condition,
+                new AtMostOneItemVariableReferenceIterator(X, floatContext),
+                new AtMostOneItemVariableReferenceIterator(Y, floatContext),
+                floatContext);
+        var nativeContext = new NativeClauseContext(FLWOR_CLAUSES.LET, inputSchema, new DynamicContext(config));
+
+        var conditionResult = NativeQueryRuntimePlan.generate(condition, nativeContext);
+        assertEquals(inputSchema, conditionResult.getInputSchema());
+        assertEquals(DataTypes.BooleanType, conditionResult.getOutputSchema());
+        var result = NativeQueryRuntimePlan.generate(conditional, nativeContext);
+        assertNotSame(NativeClauseContext.NoNativeQuery, result);
+        assertEquals(inputSchema, result.getInputSchema());
+
+        var rows = spark.sql(
+                "SELECT true AS n, CAST(3 AS FLOAT) AS x, CAST(5 AS FLOAT) AS y UNION ALL SELECT false, CAST(3 AS FLOAT), CAST(5 AS FLOAT)");
+        assertEquals(
+                List.of(3f, 5f),
+                rows.selectExpr(result.getResultingQuery()).collectAsList().stream()
+                        .map(row -> row.getFloat(0))
+                        .toList());
+    }
+
+    @Test
     void nativeLocalReferenceDeclinesUnsupportedBindings() {
         RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
         var parent = new DynamicContext(config);
@@ -486,7 +520,8 @@ class FlworSchemaPropagationTest {
 
         var result = reference.generateNativeQuery(new NativeClauseContext(context));
         assertEquals(SequenceType.createSequenceType("object?"), result.getResultingType());
-        assertEquals(objectColumnType, result.getSchema());
+        assertEquals(objectColumnType, result.getOutputSchema());
+        assertEquals(sparkSchema, result.getInputSchema());
 
         var physicalOnly = new NativeClauseContext(FLWOR_CLAUSES.RETURN, sparkSchema, new DynamicContext(config));
         assertNotEquals(

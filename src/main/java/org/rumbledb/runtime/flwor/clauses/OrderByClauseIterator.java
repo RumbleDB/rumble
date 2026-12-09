@@ -567,7 +567,7 @@ public class OrderByClauseIterator extends TupleRuntimePlan implements DataFrame
             return NativeClauseContext.NoNativeQuery;
         }
         List<FlworDataFrameColumn> allColumns =
-                FlworDataFrameUtils.getColumns((StructType) childContext.getSchema(), null, null, null);
+                FlworDataFrameUtils.getColumns(childContext.getInputSchema(), null, null, null);
         Map<String, Boolean> sortingColumns = new HashMap<>();
         NativeClauseContext orderContext = createOrderExpressions(childContext, sortingColumns);
         if (orderContext == NativeClauseContext.NoNativeQuery) {
@@ -578,7 +578,7 @@ public class OrderByClauseIterator extends TupleRuntimePlan implements DataFrame
             String columnName = childContext.addVariable().toString();
             orderColumnString.append(String.format("%s as `%s`,", key, columnName));
             childContext.addSortingColumn(columnName, value);
-            childContext.setSchema(((StructType) childContext.getSchema()).add(columnName, DataTypes.BinaryType));
+            childContext.setInputSchema(childContext.getInputSchema().add(columnName, DataTypes.BinaryType));
         });
         String view = orderContext.getView();
         String resultString = String.format(
