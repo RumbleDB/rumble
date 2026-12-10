@@ -42,6 +42,13 @@ public class FLWORSchema implements Serializable {
             Objects.requireNonNull(physicalType);
         }
 
+        public boolean isNativeValue() {
+            return this.representation == ColumnFormat.FULLY_NATIVE
+                    || (this.representation == ColumnFormat.NATIVE_SEQUENCE
+                            && this.physicalType instanceof ArrayType array
+                            && !array.elementType().equals(DataTypes.BinaryType));
+        }
+
         private boolean hasValidRepresentation() {
             return switch (this.representation) {
                 case SERIALIZED_SEQUENCE -> this.physicalType.equals(DataTypes.BinaryType);

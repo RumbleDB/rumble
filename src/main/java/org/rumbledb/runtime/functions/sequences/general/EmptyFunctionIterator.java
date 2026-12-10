@@ -26,7 +26,6 @@ import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
-import org.rumbledb.types.BuiltinTypesCatalogue;
 import org.rumbledb.types.SequenceType;
 
 public class EmptyFunctionIterator extends AbstractAtMostOneItemRuntimePlan implements NativeQueryRuntimePlan {
@@ -50,10 +49,11 @@ public class EmptyFunctionIterator extends AbstractAtMostOneItemRuntimePlan impl
         if (childContext == NativeClauseContext.NoNativeQuery) {
             return NativeClauseContext.NoNativeQuery;
         }
-        String resultString = String.format("size (%s) = 0", childContext.getResultingQuery());
-        return new NativeClauseContext(
-                childContext,
-                resultString,
-                new SequenceType(BuiltinTypesCatalogue.booleanItem, SequenceType.Arity.One));
+        String sql = childContext.getResultingQuery();
+        String resultString = SequenceType.Arity.OneOrMore.isSubtypeOf(
+                        childContext.getResultingType().getArity())
+                ? "coalesce(array_size(" + sql + "), 0) = 0"
+                : sql + " is null";
+        return new NativeClauseContext(childContext, resultString, SequenceType.createSequenceType("boolean"));
     }
 }

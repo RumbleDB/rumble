@@ -21,7 +21,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import org.apache.spark.api.java.JavaRDD;
-import org.apache.spark.sql.types.*;
+import org.apache.spark.sql.types.ArrayType;
+import org.apache.spark.sql.types.DataType;
 
 import lombok.Getter;
 import lombok.NonNull;
@@ -35,6 +36,8 @@ import org.rumbledb.exceptions.IteratorFlowException;
 import org.rumbledb.items.structured.HomogeneousItemDataFrame;
 import org.rumbledb.runtime.cursor.AbstractLocalCursor;
 import org.rumbledb.runtime.cursor.Cursor;
+import org.rumbledb.runtime.flwor.FLWORSchema.ColumnBinding;
+import org.rumbledb.runtime.flwor.FlworDataFrameColumn.ColumnFormat;
 import org.rumbledb.runtime.flwor.FlworDataFrameUtils;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
@@ -43,6 +46,7 @@ import org.rumbledb.runtime.plan.LocalRuntimePlan;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
 import org.rumbledb.runtime.plan.RDDRuntimePlan;
 import org.rumbledb.types.ItemType;
+import org.rumbledb.types.SequenceCardinality;
 import org.rumbledb.types.SequenceType;
 import org.rumbledb.types.TypeMappings;
 
@@ -76,64 +80,88 @@ public class VariableReferenceIterator extends ItemRuntimePlan
     }
 
     @Override
-    public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
-        Name name = nativeClauseContext.getVariable(this.variableName);
-        DataType schema = nativeClauseContext.getSchema();
-        if (!(schema instanceof StructType structSchema)) {
-            return NativeClauseContext.NoNativeQuery;
-        }
-        // check if name is in the schema
-        if (!FlworDataFrameUtils.hasColumnForVariable(structSchema, name)) {
-            List<Item> items = nativeClauseContext
-                    .getContext()
-                    .getVariableValues()
-                    .getLocalVariableValue(this.variableName, getMetadata());
-            if (items.size() != 1) {
-                // only possible to turn into native, sequence of length 1
-                return NativeClauseContext.NoNativeQuery;
-            }
-            return items.get(0).generateNativeQuery(nativeClauseContext);
-        }
-        String escapedName = name.toString();
-        SequenceType.Arity arity;
-        if (FlworDataFrameUtils.isVariableAvailableAsNativeSequence(structSchema, name)) {
-            escapedName = escapedName + ".sequence";
-            arity = SequenceType.Arity.ZeroOrMore;
-        } else if (FlworDataFrameUtils.isVariableAvailableAsCountOnly(structSchema, name)) {
-            escapedName = escapedName + ".count";
-            arity = SequenceType.Arity.One;
-        } else if (!FlworDataFrameUtils.isVariableAvailableAsNativeItem(structSchema, name)) {
-            return NativeClauseContext.NoNativeQuery;
-        } else {
-            arity = SequenceType.Arity.OneOrZero;
-        }
-        return generateNativeColumn(
-                nativeClauseContext,
-                structSchema.apply(escapedName),
-                arity,
-                getConfiguration().runtime().escapeBackticks());
+    public NativeClauseContext generateNativeQuery(NativeClauseContext context) {
+        return generateNativeReference(context, this.variableName, getRuntimeStaticContext(), false);
     }
 
-    /** Translates a column whose representation and cardinality are already known. */
-    static NativeClauseContext generateNativeColumn(
-            NativeClauseContext context, StructField field, SequenceType.Arity arity, boolean escapeBackticks) {
-        DataType fieldType = field.dataType();
-        ItemType variableType = TypeMappings.getItemTypeFromDataFrameDataType(fieldType);
-        if (arity == SequenceType.Arity.ZeroOrMore && fieldType instanceof ArrayType arrayType) {
-            if (arrayType.elementType().equals(DataTypes.BinaryType)) {
+    static NativeClauseContext generateNativeReference(
+            NativeClauseContext context, Name variable, RuntimeStaticContext staticContext, boolean singleton) {
+        if (context.getInputSchema() == null || variable.equals(Name.CONTEXT_ITEM)) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        List<ColumnBinding> columns = context.getInputVariableColumns(variable);
+        if (columns.isEmpty()) {
+            if (!context.getVariable(variable).equals(variable) || context.getContext() == null) {
                 return NativeClauseContext.NoNativeQuery;
             }
-            variableType = variableType.getArrayContentFacet();
+            List<Item> items = context.getContext().getVariableValues().getLocalBinding(variable);
+            if (items == null || items.size() != 1) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            Item item = items.get(0);
+            // Singleton references only translate captured floats, which provide a typed SQL literal.
+            return item != null && (!singleton || item.isFloat())
+                    ? item.generateNativeQuery(context)
+                    : NativeClauseContext.NoNativeQuery;
         }
-        return generateNativeColumn(context, field, new SequenceType(variableType, arity), escapeBackticks);
+
+        SequenceType staticType = staticContext.getStaticType();
+        SequenceType bindingType = context.getInputVariableType(variable);
+        for (ColumnBinding binding : columns) {
+            if (binding.isNativeValue()) {
+                return generateNativeColumn(
+                        context,
+                        binding,
+                        bindingType,
+                        staticType,
+                        singleton,
+                        staticContext.getConfiguration().runtime().escapeBackticks());
+            }
+        }
+        return NativeClauseContext.NoNativeQuery;
     }
 
-    static NativeClauseContext generateNativeColumn(
-            NativeClauseContext context, StructField field, SequenceType resultingType, boolean escapeBackticks) {
-        NativeClauseContext newContext = new NativeClauseContext(
-                context, FlworDataFrameUtils.quoteIdentifier(field.name(), escapeBackticks), resultingType);
-        newContext.setSchema(field.dataType());
-        return newContext;
+    private static NativeClauseContext generateNativeColumn(
+            NativeClauseContext context,
+            ColumnBinding binding,
+            SequenceType bindingType,
+            SequenceType staticType,
+            boolean singleton,
+            boolean escapeBackticks) {
+        boolean sequence = binding.representation() == ColumnFormat.NATIVE_SEQUENCE;
+        DataType physicalType = binding.physicalType();
+        DataType itemPhysicalType = sequence ? ((ArrayType) physicalType).elementType() : physicalType;
+        SequenceType logicalType = bindingType == null ? staticType : bindingType;
+        ItemType itemType = bindingType == null || bindingType.getItemType().isTopmostItemType()
+                ? TypeMappings.getItemTypeFromDataFrameDataType(itemPhysicalType)
+                : bindingType.getItemType();
+        SequenceCardinality cardinality = logicalType == null ? SequenceCardinality.ANY : logicalType.getCardinality();
+        if (cardinality == SequenceCardinality.EMPTY) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+        if (!sequence && staticType != null && staticType.getArity() == SequenceType.Arity.OneOrZero) {
+            cardinality = SequenceCardinality.ZERO_OR_ONE;
+        }
+        if (!sequence && !cardinality.isSubtypeOf(SequenceCardinality.ZERO_OR_ONE)) {
+            // A scalar column can represent a value or the empty sequence.
+            cardinality = staticType != null && staticType.getCardinality() == SequenceCardinality.ONE
+                    ? SequenceCardinality.ONE
+                    : SequenceCardinality.ZERO_OR_ONE;
+        }
+        boolean atMostOne = cardinality.isSubtypeOf(SequenceCardinality.ZERO_OR_ONE);
+        if (singleton && !atMostOne) {
+            return NativeClauseContext.NoNativeQuery;
+        }
+
+        String sql = FlworDataFrameUtils.quoteIdentifier(binding.columnName(), escapeBackticks);
+        if (sequence && atMostOne) {
+            // SQL consumers of a singleton expect a scalar. Empty arrays become SQL NULL.
+            sql = "try_element_at(" + sql + ", 1)";
+            physicalType = itemPhysicalType;
+        }
+        NativeClauseContext result = new NativeClauseContext(context, sql, new SequenceType(itemType, cardinality));
+        result.setOutputSchema(physicalType);
+        return result;
     }
 
     @Override

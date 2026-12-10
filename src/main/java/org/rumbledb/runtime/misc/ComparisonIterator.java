@@ -21,7 +21,8 @@ import java.math.BigInteger;
 import java.time.*;
 import java.util.Arrays;
 
-import org.apache.spark.sql.types.DataType;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.DecimalType;
 
 import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
@@ -598,15 +599,13 @@ public class ComparisonIterator extends AbstractAtMostOneItemRuntimePlan impleme
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
         if (this.comparisonOperator.isValueComparison()) {
-            DataType inputSchema = nativeClauseContext.getSchema();
             NativeClauseContext leftResult = NativeQueryRuntimePlan.generate(this.leftIterator, nativeClauseContext);
             if (leftResult == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }
             // Both operands resolve references against the input tuple schema.
-            NativeClauseContext rightContext = new NativeClauseContext(leftResult, null, null);
-            rightContext.setSchema(inputSchema);
-            NativeClauseContext rightResult = NativeQueryRuntimePlan.generate(this.rightIterator, rightContext);
+            NativeClauseContext rightResult = NativeQueryRuntimePlan.generate(
+                    this.rightIterator, new NativeClauseContext(leftResult, null, null));
             if (rightResult == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }
@@ -614,6 +613,27 @@ public class ComparisonIterator extends AbstractAtMostOneItemRuntimePlan impleme
                             leftResult.getResultingType().getArity())
                     || SequenceType.Arity.OneOrMore.isSubtypeOf(
                             rightResult.getResultingType().getArity())) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            // A value comparison cannot compare JSONiq arrays or objects as Spark values.
+            if (!leftResult.getResultingType().getItemType().isAtomicItemType()
+                    || !rightResult.getResultingType().getItemType().isAtomicItemType()
+                    || DataTypes.NullType.equals(leftResult.getOutputSchema())
+                    || DataTypes.NullType.equals(rightResult.getOutputSchema())) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            // Spark may round when it chooses a common decimal or floating-point type.
+            var leftPhysicalType = leftResult.getOutputSchema();
+            var rightPhysicalType = rightResult.getOutputSchema();
+            boolean mixedDecimal = (leftPhysicalType instanceof DecimalType || rightPhysicalType instanceof DecimalType)
+                    && !java.util.Objects.equals(leftPhysicalType, rightPhysicalType);
+            boolean mixedFloat = (leftResult.hasExactNumericOutput() || rightResult.hasExactNumericOutput())
+                    && (leftResult.getResultingType().getItemType().isSubtypeOf(BuiltinTypesCatalogue.floatItem)
+                            || rightResult
+                                    .getResultingType()
+                                    .getItemType()
+                                    .isSubtypeOf(BuiltinTypesCatalogue.floatItem));
+            if (mixedDecimal || mixedFloat) {
                 return NativeClauseContext.NoNativeQuery;
             }
             // TODO: once done type system do proper comparison

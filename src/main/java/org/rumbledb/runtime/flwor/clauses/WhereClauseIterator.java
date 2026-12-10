@@ -502,8 +502,7 @@ public class WhereClauseIterator extends TupleRuntimePlan implements DataFrameRu
                     conditionalColumnName,
                     nativeClauseContext.getPositionalVariableName().getLocalName());
         }
-        childContext.setSchema(
-                ((StructType) childContext.getSchema()).add(conditionalColumnName, DataTypes.BooleanType));
+        childContext.setInputSchema(childContext.getInputSchema().add(conditionalColumnName, DataTypes.BooleanType));
         childContext.addConditionalColumn(conditionalColumnName);
         childContext.setView(resultString);
         return new NativeClauseContext(childContext, null, null);

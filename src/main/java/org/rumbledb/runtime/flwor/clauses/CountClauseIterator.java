@@ -27,7 +27,6 @@ import java.util.stream.Collectors;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.types.DataTypes;
-import org.apache.spark.sql.types.StructType;
 
 import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
@@ -242,7 +241,7 @@ public class CountClauseIterator extends TupleRuntimePlan implements DataFrameRu
             return NativeClauseContext.NoNativeQuery;
         }
         List<FlworDataFrameColumn> allColumns =
-                FlworDataFrameUtils.getColumns((StructType) childContext.getSchema(), null, null, null);
+                FlworDataFrameUtils.getColumns(childContext.getInputSchema(), null, null, null);
         String selectSQL = FlworDataFrameUtils.getSQLColumnProjection(allColumns, true);
         String variableName = childContext.addVariable(this.variableName).toString();
         String resultingQuery;
@@ -275,7 +274,7 @@ public class CountClauseIterator extends TupleRuntimePlan implements DataFrameRu
             resultingQuery =
                     String.format("select %s 1 as `%s` from (%s)", selectSQL, variableName, childContext.getView());
         }
-        childContext.setSchema(((StructType) childContext.getSchema()).add(variableName, DataTypes.IntegerType));
+        childContext.setInputSchema(childContext.getInputSchema().add(variableName, DataTypes.IntegerType));
         childContext.setView(resultingQuery);
         return new NativeClauseContext(childContext, null, null);
     }

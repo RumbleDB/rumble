@@ -21,7 +21,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.spark.sql.types.DataType;
-import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.NumericType;
 import org.apache.spark.sql.types.StructType;
 
 import lombok.Getter;
@@ -30,10 +31,9 @@ import lombok.Setter;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.Name;
 import org.rumbledb.expressions.flowr.FLWOR_CLAUSES;
+import org.rumbledb.runtime.flwor.FLWORSchema.ColumnBinding;
 import org.rumbledb.spark.SparkSessionManager;
-import org.rumbledb.types.ItemType;
 import org.rumbledb.types.SequenceType;
-import org.rumbledb.types.TypeMappings;
 
 /**
  * This class describes the context of a native clause and is used when processing FLWOR expressions without UDF
@@ -48,9 +48,15 @@ public class NativeClauseContext {
     @Getter
     private FLWOR_CLAUSES clauseType;
 
+    /** Row schema used to resolve references in the current SQL view. */
     @Setter
     @Getter
-    private DataType schema;
+    private StructType inputSchema;
+
+    /** Physical type of the generated SQL expression, when known. */
+    @Setter
+    @Getter
+    private DataType outputSchema;
 
     @Getter
     private DynamicContext context;
@@ -104,7 +110,7 @@ public class NativeClauseContext {
             FLWOR_CLAUSES clauseType, StructType schema, DynamicContext context, FLWORSchema inputBindings) {
         this.inputBindings = inputBindings;
         this.clauseType = clauseType;
-        this.schema = schema;
+        this.inputSchema = schema;
         this.context = context;
         this.resultingQuery = "";
         this.lateralViewPart = new ArrayList<>();
@@ -123,7 +129,8 @@ public class NativeClauseContext {
     public NativeClauseContext(NativeClauseContext sibling) {
         this.inputBindings = sibling.inputBindings;
         this.clauseType = sibling.clauseType;
-        this.schema = sibling.schema;
+        this.inputSchema = sibling.inputSchema;
+        this.outputSchema = sibling.outputSchema;
         this.context = sibling.context;
         this.resultingQuery = sibling.resultingQuery;
         this.lateralViewPart = sibling.lateralViewPart;
@@ -139,10 +146,11 @@ public class NativeClauseContext {
         this.grouped = sibling.grouped;
     }
 
+    /** Starts a new SQL expression in the sibling's row scope, without inheriting its result schema. */
     public NativeClauseContext(NativeClauseContext sibling, String newResultingQuery, SequenceType resultingType) {
         this.inputBindings = sibling.inputBindings;
         this.clauseType = sibling.clauseType;
-        this.schema = sibling.schema;
+        this.inputSchema = sibling.inputSchema;
         this.context = sibling.context;
         this.resultingQuery = newResultingQuery;
         this.lateralViewPart = sibling.lateralViewPart;
@@ -159,23 +167,29 @@ public class NativeClauseContext {
         this.grouped = sibling.grouped;
     }
 
-    /** Uses the logical item type when the SQL column is the input binding for this variable. */
-    public ItemType getNativeColumnItemType(Name variable, StructField field) {
-        if (this.inputBindings != null
-                && this.inputBindings.getColumns(variable).stream()
-                        .anyMatch(binding -> binding.representation() == FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE
-                                && binding.columnName().equals(field.name())
-                                && binding.physicalType().equals(field.dataType()))) {
-            ItemType itemType = this.inputBindings.getVariableType(variable).getItemType();
-            if (!itemType.isTopmostItemType()) {
-                return itemType;
-            }
+    /** Explicit bindings own their columns. Nested SQL aliases are added to the row schema as clauses are generated. */
+    public List<ColumnBinding> getInputVariableColumns(Name variable) {
+        Name resolved = getVariable(variable);
+        if (this.inputBindings == null || !resolved.equals(variable)) {
+            return FlworDataFrameUtils.getColumnBindings(resolved, this.inputSchema);
         }
-        return TypeMappings.getItemTypeFromDataFrameDataType(field.dataType());
+        return this.inputBindings.getColumns(variable);
+    }
+
+    public SequenceType getInputVariableType(Name variable) {
+        return this.inputBindings == null || !getVariable(variable).equals(variable)
+                ? null
+                : this.inputBindings.getVariableType(variable);
+    }
+
+    public boolean hasExactNumericOutput() {
+        return this.outputSchema instanceof NumericType
+                && !DataTypes.FloatType.equals(this.outputSchema)
+                && !DataTypes.DoubleType.equals(this.outputSchema);
     }
 
     public NativeClauseContext createChild() {
-        StructType schema = new StructType(((StructType) this.schema).fields());
+        StructType schema = new StructType(this.inputSchema.fields());
         NativeClauseContext result =
                 new NativeClauseContext(FLWOR_CLAUSES.RETURN, schema, this.context, this.inputBindings);
         result.conditionalColumns = new ArrayList<>();
@@ -262,10 +276,11 @@ public class NativeClauseContext {
         sb.append("======================\n");
         sb.append("Query: " + this.resultingQuery + "\n");
         sb.append("Clause type: " + this.clauseType + "\n");
-        if (this.schema != null) {
-            sb.append("Schema: " + this.schema.toString() + "\n");
-        } else {
-            sb.append("No schema.\n");
+        if (this.inputSchema != null) {
+            sb.append("Input schema: " + this.inputSchema + "\n");
+        }
+        if (this.outputSchema != null) {
+            sb.append("Output schema: " + this.outputSchema + "\n");
         }
         if (this.context != null) {
             sb.append("Context: " + this.context.toString() + "\n");

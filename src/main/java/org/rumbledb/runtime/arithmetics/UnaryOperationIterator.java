@@ -109,12 +109,17 @@ public class UnaryOperationIterator extends AbstractAtMostOneItemRuntimePlan imp
         }
         String leftQuery = leftResult.getResultingQuery();
         SequenceType resultType = leftResult.getResultingType();
+        if (!resultType.getItemType().isNumeric() || (this.negated && leftResult.hasExactNumericOutput())) {
+            return NativeClauseContext.NoNativeQuery;
+        }
         if (this.negated) {
             String resultingQuery = "( " + " - " + leftQuery + " )";
             return new NativeClauseContext(nativeClauseContext, resultingQuery, resultType);
         } else {
             String resultingQuery = "( " + leftQuery + " )";
-            return new NativeClauseContext(nativeClauseContext, resultingQuery, resultType);
+            NativeClauseContext result = new NativeClauseContext(leftResult, resultingQuery, resultType);
+            result.setOutputSchema(leftResult.getOutputSchema());
+            return result;
         }
     }
 }

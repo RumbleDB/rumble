@@ -26,7 +26,6 @@ import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
-import org.rumbledb.types.BuiltinTypesCatalogue;
 import org.rumbledb.types.SequenceType;
 
 public class ExistsFunctionIterator extends AbstractAtMostOneItemRuntimePlan implements NativeQueryRuntimePlan {
@@ -47,23 +46,14 @@ public class ExistsFunctionIterator extends AbstractAtMostOneItemRuntimePlan imp
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
         NativeClauseContext childQuery = NativeQueryRuntimePlan.generate(this.getChild(0), nativeClauseContext);
-        if (childQuery != NativeClauseContext.NoNativeQuery) {
-            if (childQuery.getResultingType().getItemType().isArrayItemType()
-                    || SequenceType.Arity.OneOrMore.isSubtypeOf(
-                            childQuery.getResultingType().getArity())) {
-                String resultingQuery = String.format("size(%s) > 0", childQuery.getResultingQuery());
-                return new NativeClauseContext(
-                        childQuery,
-                        resultingQuery,
-                        new SequenceType(BuiltinTypesCatalogue.booleanItem, SequenceType.Arity.One));
-            } else {
-                String resultingQuery = String.format("not %s is null", childQuery.getResultingQuery());
-                return new NativeClauseContext(
-                        childQuery,
-                        resultingQuery,
-                        new SequenceType(BuiltinTypesCatalogue.booleanItem, SequenceType.Arity.One));
-            }
+        if (childQuery == NativeClauseContext.NoNativeQuery) {
+            return NativeClauseContext.NoNativeQuery;
         }
-        return NativeClauseContext.NoNativeQuery;
+        String sql = childQuery.getResultingQuery();
+        String result = SequenceType.Arity.OneOrMore.isSubtypeOf(
+                        childQuery.getResultingType().getArity())
+                ? "coalesce(array_size(" + sql + "), 0) > 0"
+                : sql + " is not null";
+        return new NativeClauseContext(childQuery, result, SequenceType.createSequenceType("boolean"));
     }
 }

@@ -583,6 +583,9 @@ public class MultiplicativeOperationIterator extends AbstractAtMostOneItemRuntim
                 leftQuery = "(CAST (" + leftQuery + " AS FLOAT))";
             }
             resultType = BuiltinTypesCatalogue.floatItem;
+        } else if (leftResult.hasExactNumericOutput() || rightResult.hasExactNumericOutput()) {
+            // Spark's fixed precision arithmetic can overflow or round exact JSONiq numbers.
+            return NativeClauseContext.NoNativeQuery;
         } else if (leftResult.getResultingType().isSubtypeOf(SequenceType.createSequenceType("integer?"))
                 && rightResult.getResultingType().isSubtypeOf(SequenceType.createSequenceType("integer?"))) {
             if (this.multiplicativeOperator.equals(MultiplicativeExpression.MultiplicativeOperator.DIV)) {

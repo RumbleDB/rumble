@@ -391,7 +391,8 @@ public class ReturnClauseIterator extends ItemRuntimePlan
         if (nativeClauseContext.getView() == null) {
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!(nativeClauseContext.getSchema() instanceof StructType schema)) {
+        StructType schema = nativeClauseContext.getInputSchema();
+        if (schema == null) {
             return NativeClauseContext.NoNativeQuery;
         }
         String rowIdField = nativeClauseContext.addVariable().toString();
@@ -404,7 +405,7 @@ public class ReturnClauseIterator extends ItemRuntimePlan
                 rowIdField,
                 nativeClauseContext.getView()));
         // update schema
-        subQueryContext.setSchema(((StructType) subQueryContext.getSchema()).add(rowIdField, DataTypes.IntegerType));
+        subQueryContext.setInputSchema(subQueryContext.getInputSchema().add(rowIdField, DataTypes.IntegerType));
         subQueryContext.setRowId(rowIdField);
         // get child query
         NativeClauseContext childContext = NativeQueryRuntimePlan.generate(this.child, subQueryContext);
@@ -452,10 +453,10 @@ public class ReturnClauseIterator extends ItemRuntimePlan
         if (childContext.isExplodedView()) {
             if (childContext.getSortingColumns().size() == 0) {
                 // if the resulting expression is already a sequence type, then create one sequence from it
-                String collectingString =
-                        expressionContext.getResultingType().getArity() == SequenceType.Arity.ZeroOrMore
-                                ? "flatten(collect_list(`" + resultColumnName + "`))"
-                                : "collect_list(`" + resultColumnName + "`)";
+                String collectingString = SequenceType.Arity.OneOrMore.isSubtypeOf(
+                                expressionContext.getResultingType().getArity())
+                        ? "flatten(collect_list(`" + resultColumnName + "`))"
+                        : "collect_list(`" + resultColumnName + "`)";
                 resultingQuery = String.format(
                         "select %s, first(`%s`) as `%s`, %s as `%s.sequence` from (%s) group by `%s`",
                         allColumns.stream()
@@ -468,10 +469,10 @@ public class ReturnClauseIterator extends ItemRuntimePlan
                         resultingQuery,
                         rowIdField);
             } else {
-                String collectingString =
-                        expressionContext.getResultingType().getArity() == SequenceType.Arity.ZeroOrMore
-                                ? "flatten(collect_list(`" + resultColumnName + "`))"
-                                : "collect_list(`" + resultColumnName + "`)";
+                String collectingString = SequenceType.Arity.OneOrMore.isSubtypeOf(
+                                expressionContext.getResultingType().getArity())
+                        ? "flatten(collect_list(`" + resultColumnName + "`))"
+                        : "collect_list(`" + resultColumnName + "`)";
                 // group by doesn't keep the order, because of this first partition by the row ID to collect the list,
                 // then do group by row ID
                 collectingString = String.format(
@@ -517,14 +518,18 @@ public class ReturnClauseIterator extends ItemRuntimePlan
         } else {
             resultType = expressionContext.getResultingType();
         }
-        nativeClauseContext.setSchema(((StructType) nativeClauseContext.getSchema())
+        nativeClauseContext.setInputSchema(nativeClauseContext
+                .getInputSchema()
                 .add(
                         resultColumnName,
                         TypeMappings.getDataFrameDataTypeFromItemType(
                                 expressionContext.getResultingType().getItemType(), this.getRuntimeStaticContext())));
         nativeClauseContext.setView(resultingQuery);
         resultColumnName = "`" + resultColumnName + "`";
-        return new NativeClauseContext(nativeClauseContext, resultColumnName, resultType);
+        NativeClauseContext result = new NativeClauseContext(nativeClauseContext, resultColumnName, resultType);
+        result.setOutputSchema(
+                nativeClauseContext.getInputSchema().apply(resultColumnName).dataType());
+        return result;
     }
 
     @Override
