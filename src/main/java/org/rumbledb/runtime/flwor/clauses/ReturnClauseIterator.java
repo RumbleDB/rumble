@@ -453,10 +453,10 @@ public class ReturnClauseIterator extends ItemRuntimePlan
         if (childContext.isExplodedView()) {
             if (childContext.getSortingColumns().size() == 0) {
                 // if the resulting expression is already a sequence type, then create one sequence from it
-                String collectingString =
-                        expressionContext.getResultingType().getArity() == SequenceType.Arity.ZeroOrMore
-                                ? "flatten(collect_list(`" + resultColumnName + "`))"
-                                : "collect_list(`" + resultColumnName + "`)";
+                String collectingString = SequenceType.Arity.OneOrMore.isSubtypeOf(
+                                expressionContext.getResultingType().getArity())
+                        ? "flatten(collect_list(`" + resultColumnName + "`))"
+                        : "collect_list(`" + resultColumnName + "`)";
                 resultingQuery = String.format(
                         "select %s, first(`%s`) as `%s`, %s as `%s.sequence` from (%s) group by `%s`",
                         allColumns.stream()
@@ -469,10 +469,10 @@ public class ReturnClauseIterator extends ItemRuntimePlan
                         resultingQuery,
                         rowIdField);
             } else {
-                String collectingString =
-                        expressionContext.getResultingType().getArity() == SequenceType.Arity.ZeroOrMore
-                                ? "flatten(collect_list(`" + resultColumnName + "`))"
-                                : "collect_list(`" + resultColumnName + "`)";
+                String collectingString = SequenceType.Arity.OneOrMore.isSubtypeOf(
+                                expressionContext.getResultingType().getArity())
+                        ? "flatten(collect_list(`" + resultColumnName + "`))"
+                        : "collect_list(`" + resultColumnName + "`)";
                 // group by doesn't keep the order, because of this first partition by the row ID to collect the list,
                 // then do group by row ID
                 collectingString = String.format(

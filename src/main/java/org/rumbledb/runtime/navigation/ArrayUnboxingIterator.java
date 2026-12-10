@@ -113,7 +113,10 @@ public class ArrayUnboxingIterator extends ItemRuntimePlan
             log.warn("Array unboxing on a DataFrame that does not an array type. Empty sequence returned.");
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!(newContext.getOutputSchema() instanceof ArrayType arraySchema)) {
+        if ((SequenceType.Arity.OneOrMore.isSubtypeOf(
+                                newContext.getResultingType().getArity())
+                        && newContext.getLateralViewPart().isEmpty())
+                || !(newContext.getOutputSchema() instanceof ArrayType arraySchema)) {
             return NativeClauseContext.NoNativeQuery;
         }
         newContext.setResultingType(

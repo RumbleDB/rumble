@@ -80,7 +80,9 @@ public class AbsFunctionIterator extends AbstractAtMostOneItemRuntimePlan implem
             return NativeClauseContext.NoNativeQuery;
         }
         if (SequenceType.Arity.OneOrMore.isSubtypeOf(
-                nativeChildQuery.getResultingType().getArity())) {
+                        nativeChildQuery.getResultingType().getArity())
+                || !nativeChildQuery.getResultingType().getItemType().isNumeric()
+                || nativeChildQuery.hasExactNumericOutput()) {
             return NativeClauseContext.NoNativeQuery;
         }
         return new NativeClauseContext(

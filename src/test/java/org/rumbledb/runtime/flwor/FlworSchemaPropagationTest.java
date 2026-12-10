@@ -46,6 +46,9 @@ import org.rumbledb.runtime.cursor.Cursor;
 import org.rumbledb.runtime.flwor.clauses.*;
 import org.rumbledb.runtime.flwor.expression.*;
 import org.rumbledb.runtime.flwor.tuple.FlworTuple;
+import org.rumbledb.runtime.functions.sequences.aggregate.CountFunctionIterator;
+import org.rumbledb.runtime.functions.sequences.general.EmptyFunctionIterator;
+import org.rumbledb.runtime.functions.sequences.general.ExistsFunctionIterator;
 import org.rumbledb.runtime.functions.sequences.value.DistinctValuesFunctionIterator;
 import org.rumbledb.runtime.misc.ComparisonIterator;
 import org.rumbledb.runtime.plan.DataFrameRuntimePlan;
@@ -483,7 +486,7 @@ class FlworSchemaPropagationTest {
         "LET, double, double, One",
         "LET, string, string, One",
         "LET, boolean, boolean, One",
-        "LET, integer, int,",
+        "LET, integer, int, One",
         "WHERE, boolean, boolean, One",
         "RETURN, float, float, One",
         "RETURN, float?, float, OneOrZero",
@@ -527,6 +530,153 @@ class FlworSchemaPropagationTest {
         assertNotEquals(
                 result.getResultingType(),
                 reference.generateNativeQuery(physicalOnly).getResultingType());
+    }
+
+    @Test
+    void nativePositionComparisonUsesIntegerColumns() {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var integerContext = context(config, ExecutionMode.LOCAL, "integer");
+        var rows = spark.sql("SELECT 1 AS pos1, 2 AS pos2 UNION ALL SELECT 2, 1");
+        var bindings = new FLWORSchema();
+        bindings.replaceVariable(
+                X,
+                integerContext.getStaticType(),
+                List.of(new FLWORSchema.ColumnBinding(
+                        "pos1", FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE, DataTypes.IntegerType)));
+        bindings.replaceVariable(
+                Y,
+                integerContext.getStaticType(),
+                List.of(new FLWORSchema.ColumnBinding(
+                        "pos2", FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE, DataTypes.IntegerType)));
+        var left = new AtMostOneItemVariableReferenceIterator(X, integerContext);
+        var right = new AtMostOneItemVariableReferenceIterator(Y, integerContext);
+        var dynamic = new DynamicContext(config);
+        var comparison = new ComparisonIterator(
+                left, right, ComparisonOperator.VC_LT, context(config, ExecutionMode.LOCAL, "boolean"));
+        var result = WhereClauseIterator.tryNativeQuery(
+                new FlworDataFrame(rows, bindings), comparison, dynamic, ExceptionMetadata.EMPTY_METADATA);
+        assertNotNull(result);
+        assertEquals(1, result.getDataFrame().count());
+        assertEquals(1, result.getDataFrame().first().getInt(0));
+
+        var addition = new AdditiveOperationIterator(left, right, false, integerContext);
+        var nativeContext = new NativeClauseContext(FLWOR_CLAUSES.LET, rows.schema(), dynamic, bindings);
+        assertSame(NativeClauseContext.NoNativeQuery, addition.generateNativeQuery(nativeContext));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nativeOptionalReferenceReturnsEmptyForMissingValue(boolean sequenceStorage) {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var staticContext = context(config, ExecutionMode.LOCAL, "integer?");
+        var rows = spark.sql(
+                sequenceStorage
+                        ? "SELECT array(7) AS payload UNION ALL SELECT array()"
+                        : "SELECT 7 AS payload UNION ALL SELECT NULL");
+        var bindings = new FLWORSchema();
+        bindings.replaceVariable(
+                X,
+                staticContext.getStaticType(),
+                List.of(new FLWORSchema.ColumnBinding(
+                        "payload",
+                        sequenceStorage
+                                ? FlworDataFrameColumn.ColumnFormat.NATIVE_SEQUENCE
+                                : FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE,
+                        rows.schema().apply("payload").dataType())));
+        var dynamic = new DynamicContext(config);
+        var reference = new AtMostOneItemVariableReferenceIterator(X, staticContext);
+        var nativeContext = new NativeClauseContext(FLWOR_CLAUSES.RETURN, rows.schema(), dynamic, bindings);
+        var translation = reference.generateNativeQuery(nativeContext);
+        assertEquals(staticContext.getStaticType(), translation.getResultingType());
+        assertEquals(DataTypes.IntegerType, translation.getOutputSchema());
+        assertEquals(rows.schema(), translation.getInputSchema());
+        var result = ReturnClauseIterator.tryNativeQuery(rows, reference, rows.schema(), bindings, dynamic);
+        assertNotNull(result);
+        assertEquals(1, result.count());
+        assertEquals(7, result.first().getInt(0));
+    }
+
+    @Test
+    void nativeSequenceAndArrayItemUseDifferentCardinalities() {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var rows = spark.sql("SELECT array(3, 5) AS payload");
+        var arrayType = rows.schema().apply("payload").dataType();
+        var dynamic = new DynamicContext(config);
+        var bindings = new FLWORSchema();
+        var sequenceContext = context(config, ExecutionMode.LOCAL, "long+");
+        bindings.replaceVariable(
+                X,
+                sequenceContext.getStaticType(),
+                List.of(new FLWORSchema.ColumnBinding(
+                        "payload", FlworDataFrameColumn.ColumnFormat.NATIVE_SEQUENCE, arrayType)));
+        var sequenceReference = new VariableReferenceIterator(X, sequenceContext);
+        var sequence = sequenceReference.generateNativeQuery(
+                new NativeClauseContext(FLWOR_CLAUSES.RETURN, rows.schema(), dynamic, bindings));
+        assertEquals(sequenceContext.getStaticType(), sequence.getResultingType());
+        assertEquals(arrayType, sequence.getOutputSchema());
+        var result = ReturnClauseIterator.tryNativeQuery(rows, sequenceReference, rows.schema(), bindings, dynamic);
+        assertNotNull(result);
+        assertEquals(
+                List.of(3, 5),
+                result.collectAsList().stream().map(row -> row.getInt(0)).toList());
+
+        var arrayContext = context(config, ExecutionMode.LOCAL, "array");
+        bindings.replaceVariable(
+                X,
+                arrayContext.getStaticType(),
+                List.of(new FLWORSchema.ColumnBinding(
+                        "payload", FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE, arrayType)));
+        var arrayReference = new AtMostOneItemVariableReferenceIterator(X, arrayContext);
+        var array = arrayReference.generateNativeQuery(
+                new NativeClauseContext(FLWOR_CLAUSES.RETURN, rows.schema(), dynamic, bindings));
+        assertEquals(arrayContext.getStaticType(), array.getResultingType());
+        assertEquals(arrayType, array.getOutputSchema());
+        var arrayResult = ReturnClauseIterator.tryNativeQuery(rows, arrayReference, rows.schema(), bindings, dynamic);
+        assertNotNull(arrayResult);
+        assertEquals(List.of(3, 5), arrayResult.first().getList(0));
+
+        var booleanContext = context(config, ExecutionMode.LOCAL, "boolean");
+        var exists = new ExistsFunctionIterator(List.of(arrayReference), booleanContext);
+        var empty = new EmptyFunctionIterator(List.of(arrayReference), booleanContext);
+        var arrayScope = new NativeClauseContext(FLWOR_CLAUSES.RETURN, rows.schema(), dynamic, bindings);
+        var emptyArrayItem = rows.selectExpr("CAST(array() AS ARRAY<INT>) AS payload");
+        assertTrue(emptyArrayItem
+                .selectExpr(exists.generateNativeQuery(arrayScope).getResultingQuery())
+                .first()
+                .getBoolean(0));
+        assertFalse(emptyArrayItem
+                .selectExpr(empty.generateNativeQuery(arrayScope).getResultingQuery())
+                .first()
+                .getBoolean(0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "SERIALIZED_SEQUENCE, binary",
+        "NATIVE_SEQUENCE, array<binary>",
+        "COUNT, bigint",
+        "SUM, bigint",
+        "MIN, bigint",
+        "MAX, bigint",
+        "AVERAGE, double"
+    })
+    void variableReferenceDeclinesNonValueBindings(FlworDataFrameColumn.ColumnFormat format, String sparkType) {
+        RumbleConfiguration config = RumbleConfiguration.defaultConfiguration();
+        var schema = new StructType().add("payload", sparkType);
+        var bindings = new FLWORSchema();
+        bindings.addColumn(
+                X,
+                new FLWORSchema.ColumnBinding(
+                        "payload", format, schema.apply("payload").dataType()));
+        var nativeContext = new NativeClauseContext(FLWOR_CLAUSES.RETURN, schema, new DynamicContext(config), bindings);
+        var reference = new VariableReferenceIterator(X, context(config, ExecutionMode.LOCAL, "item*"));
+        assertSame(NativeClauseContext.NoNativeQuery, reference.generateNativeQuery(nativeContext));
+        if (format == FlworDataFrameColumn.ColumnFormat.COUNT) {
+            var count = new CountFunctionIterator(List.of(reference), context(config, ExecutionMode.LOCAL, "integer"));
+            var countResult = count.generateNativeQuery(nativeContext);
+            assertEquals("`payload`", countResult.getResultingQuery());
+            assertEquals(DataTypes.LongType, countResult.getOutputSchema());
+        }
     }
 
     @Test

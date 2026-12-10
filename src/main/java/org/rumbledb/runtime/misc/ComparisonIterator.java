@@ -21,6 +21,9 @@ import java.math.BigInteger;
 import java.time.*;
 import java.util.Arrays;
 
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.DecimalType;
+
 import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.Name;
@@ -609,6 +612,27 @@ public class ComparisonIterator extends AbstractAtMostOneItemRuntimePlan impleme
                             leftResult.getResultingType().getArity())
                     || SequenceType.Arity.OneOrMore.isSubtypeOf(
                             rightResult.getResultingType().getArity())) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            // A value comparison cannot compare JSONiq arrays or objects as Spark values.
+            if (!leftResult.getResultingType().getItemType().isAtomicItemType()
+                    || !rightResult.getResultingType().getItemType().isAtomicItemType()
+                    || DataTypes.NullType.equals(leftResult.getOutputSchema())
+                    || DataTypes.NullType.equals(rightResult.getOutputSchema())) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            // Spark may round when it chooses a common decimal or floating-point type.
+            var leftPhysicalType = leftResult.getOutputSchema();
+            var rightPhysicalType = rightResult.getOutputSchema();
+            boolean mixedDecimal = (leftPhysicalType instanceof DecimalType || rightPhysicalType instanceof DecimalType)
+                    && !java.util.Objects.equals(leftPhysicalType, rightPhysicalType);
+            boolean mixedFloat = (leftResult.hasExactNumericOutput() || rightResult.hasExactNumericOutput())
+                    && (leftResult.getResultingType().getItemType().isSubtypeOf(BuiltinTypesCatalogue.floatItem)
+                            || rightResult
+                                    .getResultingType()
+                                    .getItemType()
+                                    .isSubtypeOf(BuiltinTypesCatalogue.floatItem));
+            if (mixedDecimal || mixedFloat) {
                 return NativeClauseContext.NoNativeQuery;
             }
             // TODO: once done type system do proper comparison

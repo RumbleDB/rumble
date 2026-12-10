@@ -170,14 +170,20 @@ public class SumFunctionIterator extends AbstractAtMostOneItemRuntimePlan implem
         }
         if (SequenceType.Arity.OneOrMore.isSubtypeOf(
                 childContext.getResultingType().getArity())) {
+            if (childContext.getOutputSchema() instanceof org.apache.spark.sql.types.ArrayType) {
+                // The fixed-precision SQL accumulator can round or overflow a native numeric sequence.
+                return NativeClauseContext.NoNativeQuery;
+            }
             return new NativeClauseContext(
                     childContext,
                     String.format(
                             "aggregate(%s, decimal(0), (x, y) -> decimal(x + y))", childContext.getResultingQuery()),
                     SequenceType.createSequenceType("integer"));
         }
-        // each row contains a single value
-        return childContext;
+        // An empty input uses the default or explicit zero value.
+        return childContext.getResultingType().getArity() == SequenceType.Arity.One
+                ? childContext
+                : NativeClauseContext.NoNativeQuery;
     }
 
     /**

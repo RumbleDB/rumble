@@ -189,6 +189,11 @@ public class ObjectLookupIterator extends ItemRuntimePlan
             if (newContext == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }
+            if (SequenceType.Arity.OneOrMore.isSubtypeOf(
+                            newContext.getResultingType().getArity())
+                    && newContext.getLateralViewPart().isEmpty()) {
+                return NativeClauseContext.NoNativeQuery;
+            }
             leftSchema = newContext.getOutputSchema();
         }
 

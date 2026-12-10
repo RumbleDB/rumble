@@ -73,6 +73,10 @@ public class AtMostOneItemIfRuntimeIterator extends AbstractAtMostOneItemRuntime
         if (!conditionResult.getResultingType().getItemType().equals(BuiltinTypesCatalogue.booleanItem)) {
             return NativeClauseContext.NoNativeQuery;
         }
+        // Spark may coerce exact numeric branches to a common type and lose precision.
+        if (thenResult.hasExactNumericOutput() || elseResult.hasExactNumericOutput()) {
+            return NativeClauseContext.NoNativeQuery;
+        }
         if (!thenResult.getResultingType().getItemType().isSubtypeOf(BuiltinTypesCatalogue.numericItem)) {
             return NativeClauseContext.NoNativeQuery;
         }

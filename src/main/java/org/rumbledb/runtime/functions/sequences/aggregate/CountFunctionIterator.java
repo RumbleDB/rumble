@@ -29,11 +29,14 @@ import org.rumbledb.exceptions.ExceptionMetadata;
 import org.rumbledb.items.ItemFactory;
 import org.rumbledb.runtime.AbstractAtMostOneItemRuntimePlan;
 import org.rumbledb.runtime.cursor.Cursor;
+import org.rumbledb.runtime.flwor.FlworDataFrameColumn.ColumnFormat;
+import org.rumbledb.runtime.flwor.FlworDataFrameUtils;
 import org.rumbledb.runtime.flwor.NativeClauseContext;
 import org.rumbledb.runtime.functions.sequences.general.SubsequenceFunctionIterator;
 import org.rumbledb.runtime.misc.RangeOperationIterator;
 import org.rumbledb.runtime.plan.ItemRuntimePlan;
 import org.rumbledb.runtime.plan.NativeQueryRuntimePlan;
+import org.rumbledb.runtime.primary.AtMostOneItemVariableReferenceIterator;
 import org.rumbledb.runtime.primary.VariableReferenceIterator;
 import org.rumbledb.types.BuiltinTypesCatalogue;
 import org.rumbledb.types.SequenceType;
@@ -118,7 +121,26 @@ public class CountFunctionIterator extends AbstractAtMostOneItemRuntimePlan impl
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
-        NativeClauseContext nativeChildQuery = NativeQueryRuntimePlan.generate(this.getChild(0), nativeClauseContext);
+        ItemRuntimePlan child = this.getChild(0);
+        Name variable = null;
+        if (child instanceof VariableReferenceIterator reference) {
+            variable = reference.getVariableName();
+        } else if (child instanceof AtMostOneItemVariableReferenceIterator reference) {
+            variable = reference.getVariableName();
+        }
+        if (variable != null && nativeClauseContext.getInputSchema() != null) {
+            for (var binding : nativeClauseContext.getInputVariableColumns(variable)) {
+                if (binding.representation() == ColumnFormat.COUNT) {
+                    String sql = FlworDataFrameUtils.quoteIdentifier(
+                            binding.columnName(), getConfiguration().runtime().escapeBackticks());
+                    NativeClauseContext result = new NativeClauseContext(
+                            nativeClauseContext, sql, SequenceType.createSequenceType("integer"));
+                    result.setOutputSchema(binding.physicalType());
+                    return result;
+                }
+            }
+        }
+        NativeClauseContext nativeChildQuery = NativeQueryRuntimePlan.generate(child, nativeClauseContext);
         if (nativeChildQuery != NativeClauseContext.NoNativeQuery) {
             if (nativeChildQuery.getResultingQuery().trim().startsWith("explode")) {
                 return new NativeClauseContext(
@@ -131,8 +153,6 @@ public class CountFunctionIterator extends AbstractAtMostOneItemRuntimePlan impl
                                                         .indexOf("explode")
                                                 + 7),
                         new SequenceType(BuiltinTypesCatalogue.integerItem, SequenceType.Arity.One));
-            } else if (nativeChildQuery.getResultingQuery().contains(".count")) {
-                return nativeChildQuery;
             } else if (nativeChildQuery.getResultingType().getArity().equals(SequenceType.Arity.One)) {
                 return new NativeClauseContext(
                         nativeChildQuery,
@@ -146,7 +166,7 @@ public class CountFunctionIterator extends AbstractAtMostOneItemRuntimePlan impl
             } else {
                 return new NativeClauseContext(
                         nativeChildQuery,
-                        "size (" + nativeChildQuery.getResultingQuery() + ")",
+                        "coalesce(array_size(" + nativeChildQuery.getResultingQuery() + "), 0)",
                         new SequenceType(BuiltinTypesCatalogue.integerItem, SequenceType.Arity.One));
             }
         }

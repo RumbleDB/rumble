@@ -21,7 +21,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.spark.sql.types.DataType;
-import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.NumericType;
 import org.apache.spark.sql.types.StructType;
 
 import lombok.Getter;
@@ -30,10 +31,9 @@ import lombok.Setter;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.Name;
 import org.rumbledb.expressions.flowr.FLWOR_CLAUSES;
+import org.rumbledb.runtime.flwor.FLWORSchema.ColumnBinding;
 import org.rumbledb.spark.SparkSessionManager;
-import org.rumbledb.types.ItemType;
 import org.rumbledb.types.SequenceType;
-import org.rumbledb.types.TypeMappings;
 
 /**
  * This class describes the context of a native clause and is used when processing FLWOR expressions without UDF
@@ -167,19 +167,25 @@ public class NativeClauseContext {
         this.grouped = sibling.grouped;
     }
 
-    /** Uses the logical item type when the SQL column is the input binding for this variable. */
-    public ItemType getNativeColumnItemType(Name variable, StructField field) {
-        if (this.inputBindings != null
-                && this.inputBindings.getColumns(variable).stream()
-                        .anyMatch(binding -> binding.representation() == FlworDataFrameColumn.ColumnFormat.FULLY_NATIVE
-                                && binding.columnName().equals(field.name())
-                                && binding.physicalType().equals(field.dataType()))) {
-            ItemType itemType = this.inputBindings.getVariableType(variable).getItemType();
-            if (!itemType.isTopmostItemType()) {
-                return itemType;
-            }
+    /** Explicit bindings own their columns. Nested SQL aliases are added to the row schema as clauses are generated. */
+    public List<ColumnBinding> getInputVariableColumns(Name variable) {
+        Name resolved = getVariable(variable);
+        if (this.inputBindings == null || !resolved.equals(variable)) {
+            return FlworDataFrameUtils.getColumnBindings(resolved, this.inputSchema);
         }
-        return TypeMappings.getItemTypeFromDataFrameDataType(field.dataType());
+        return this.inputBindings.getColumns(variable);
+    }
+
+    public SequenceType getInputVariableType(Name variable) {
+        return this.inputBindings == null || !getVariable(variable).equals(variable)
+                ? null
+                : this.inputBindings.getVariableType(variable);
+    }
+
+    public boolean hasExactNumericOutput() {
+        return this.outputSchema instanceof NumericType
+                && !DataTypes.FloatType.equals(this.outputSchema)
+                && !DataTypes.DoubleType.equals(this.outputSchema);
     }
 
     public NativeClauseContext createChild() {
