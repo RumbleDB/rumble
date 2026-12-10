@@ -94,7 +94,11 @@ public class VariableReferenceIterator extends ItemRuntimePlan
             if (!context.getVariable(variable).equals(variable) || context.getContext() == null) {
                 return NativeClauseContext.NoNativeQuery;
             }
-            Item item = context.getContext().getVariableValues().getLocalSingleton(variable);
+            List<Item> items = context.getContext().getVariableValues().getLocalBinding(variable);
+            if (items == null || items.size() != 1) {
+                return NativeClauseContext.NoNativeQuery;
+            }
+            Item item = items.get(0);
             // Singleton references only translate captured floats, which provide a typed SQL literal.
             return item != null && (!singleton || item.isFloat())
                     ? item.generateNativeQuery(context)

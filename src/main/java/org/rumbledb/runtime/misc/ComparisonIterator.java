@@ -603,6 +603,7 @@ public class ComparisonIterator extends AbstractAtMostOneItemRuntimePlan impleme
             if (leftResult == NativeClauseContext.NoNativeQuery) {
                 return NativeClauseContext.NoNativeQuery;
             }
+            // Both operands resolve references against the input tuple schema.
             NativeClauseContext rightResult = NativeQueryRuntimePlan.generate(
                     this.rightIterator, new NativeClauseContext(leftResult, null, null));
             if (rightResult == NativeClauseContext.NoNativeQuery) {
