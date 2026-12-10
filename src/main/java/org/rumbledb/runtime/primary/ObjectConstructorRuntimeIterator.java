@@ -22,6 +22,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructType;
+
 import org.rumbledb.api.Item;
 import org.rumbledb.context.DynamicContext;
 import org.rumbledb.context.RuntimeStaticContext;
@@ -259,10 +262,13 @@ public class ObjectConstructorRuntimeIterator extends AbstractAtMostOneItemRunti
         }
         int subQueryCount = keyNativeContexts.size();
         if (subQueryCount == 0) {
-            return new NativeClauseContext(
+            String emptyObjectField = SparkSessionManager.emptyObjectJSONiqItemColumnName;
+            NativeClauseContext result = new NativeClauseContext(
                     nativeClauseContext,
-                    "named_struct(\"" + SparkSessionManager.emptyObjectJSONiqItemColumnName + "\", null)",
+                    "named_struct(\"" + emptyObjectField + "\", null)",
                     new SequenceType(BuiltinTypesCatalogue.objectItem, SequenceType.Arity.One));
+            result.setOutputSchema(new StructType().add(emptyObjectField, DataTypes.NullType));
+            return result;
         }
 
         List<String> keyNames = createKeyNames(keyNativeContexts, valueNativeContexts, subQueryCount);

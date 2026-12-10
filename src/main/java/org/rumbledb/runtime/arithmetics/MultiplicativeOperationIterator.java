@@ -542,18 +542,21 @@ public class MultiplicativeOperationIterator extends AbstractAtMostOneItemRuntim
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
+        boolean division = this.multiplicativeOperator == MultiplicativeOperator.DIV;
+        Arity allowedArity =
+                this.multiplicativeOperator == MultiplicativeOperator.MUL || division ? Arity.OneOrZero : Arity.One;
         NativeClauseContext leftResult = NativeQueryRuntimePlan.generate(this.leftIterator, nativeClauseContext);
         if (leftResult == NativeClauseContext.NoNativeQuery) {
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!leftResult.getResultingType().getArity().equals(Arity.One)) {
+        if (!leftResult.getResultingType().getArity().isSubtypeOf(allowedArity)) {
             return NativeClauseContext.NoNativeQuery;
         }
         NativeClauseContext rightResult = NativeQueryRuntimePlan.generate(this.rightIterator, nativeClauseContext);
         if (rightResult == NativeClauseContext.NoNativeQuery) {
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!rightResult.getResultingType().getArity().equals(Arity.One)) {
+        if (!rightResult.getResultingType().getArity().isSubtypeOf(allowedArity)) {
             return NativeClauseContext.NoNativeQuery;
         }
         ItemType resultType;
@@ -583,16 +586,16 @@ public class MultiplicativeOperationIterator extends AbstractAtMostOneItemRuntim
                 leftQuery = "(CAST (" + leftQuery + " AS FLOAT))";
             }
             resultType = BuiltinTypesCatalogue.floatItem;
-        } else if (leftResult.hasExactNumericOutput() || rightResult.hasExactNumericOutput()) {
+        } else if (division
+                || leftResult.hasExactNumericOutput()
+                || rightResult.hasExactNumericOutput()
+                || leftResult.getResultingType().getArity() != Arity.One
+                || rightResult.getResultingType().getArity() != Arity.One) {
             // Spark's fixed precision arithmetic can overflow or round exact JSONiq numbers.
             return NativeClauseContext.NoNativeQuery;
         } else if (leftResult.getResultingType().isSubtypeOf(SequenceType.createSequenceType("integer?"))
                 && rightResult.getResultingType().isSubtypeOf(SequenceType.createSequenceType("integer?"))) {
-            if (this.multiplicativeOperator.equals(MultiplicativeExpression.MultiplicativeOperator.DIV)) {
-                resultType = BuiltinTypesCatalogue.decimalItem;
-            } else {
-                resultType = BuiltinTypesCatalogue.integerItem;
-            }
+            resultType = BuiltinTypesCatalogue.integerItem;
         } else if (leftResult.getResultingType().isSubtypeOf(SequenceType.createSequenceType("decimal?"))
                 && rightResult.getResultingType().isSubtypeOf(SequenceType.createSequenceType("decimal?"))) {
             resultType = BuiltinTypesCatalogue.decimalItem;
@@ -621,7 +624,8 @@ public class MultiplicativeOperationIterator extends AbstractAtMostOneItemRuntim
                 return new NativeClauseContext(
                         nativeClauseContext, resultingQuery, new SequenceType(resultType, resultingArity));
             case DIV:
-                resultingQuery = "( " + leftQuery + " / " + rightQuery + " )";
+                String sqlType = resultType.equals(BuiltinTypesCatalogue.floatItem) ? "FLOAT" : "DOUBLE";
+                resultingQuery = floatingPointDivision(leftQuery, rightQuery, sqlType);
                 return new NativeClauseContext(
                         nativeClauseContext, resultingQuery, new SequenceType(resultType, resultingArity));
             case MOD:
@@ -631,5 +635,19 @@ public class MultiplicativeOperationIterator extends AbstractAtMostOneItemRuntim
             default:
                 return NativeClauseContext.NoNativeQuery;
         }
+    }
+
+    private static String floatingPointDivision(String leftQuery, String rightQuery, String sqlType) {
+        String left = "CAST(" + leftQuery + " AS " + sqlType + ")";
+        String right = "CAST(" + rightQuery + " AS " + sqlType + ")";
+        // Spark / errors or returns NULL on zero, whereas JSONiq uses IEEE floating-point division.
+        // The string cast distinguishes -0.0 from +0.0, which compare equal in Spark SQL.
+        return ("(CASE WHEN %1$s IS NULL OR %2$s IS NULL THEN NULL "
+                        + "WHEN %2$s = 0 THEN CASE "
+                        + "WHEN %1$s = 0 OR isnan(%1$s) THEN CAST('NaN' AS %3$s) "
+                        + "WHEN (%1$s < 0) <> (CAST(%2$s AS STRING) = '-0.0') THEN CAST('-Infinity' AS %3$s) "
+                        + "ELSE CAST('Infinity' AS %3$s) END "
+                        + "ELSE CAST(%1$s / %2$s AS %3$s) END)")
+                .formatted(left, right, sqlType);
     }
 }

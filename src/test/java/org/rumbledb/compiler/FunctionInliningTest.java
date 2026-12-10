@@ -15,9 +15,15 @@
  */
 package org.rumbledb.compiler;
 
+import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,10 +35,12 @@ import org.rumbledb.api.Rumble;
 import org.rumbledb.bindings.ExternalBindings;
 import org.rumbledb.config.CompilationConfiguration;
 import org.rumbledb.config.RumbleConfiguration;
+import org.rumbledb.context.Name;
 import org.rumbledb.errorcodes.ErrorCode;
 import org.rumbledb.exceptions.RumbleException;
 import org.rumbledb.expressions.AbstractNodeVisitor;
 import org.rumbledb.expressions.Node;
+import org.rumbledb.expressions.module.MainModule;
 import org.rumbledb.expressions.primary.FunctionCallExpression;
 
 class FunctionInliningTest {
@@ -60,17 +68,70 @@ class FunctionInliningTest {
                 .get(0);
     }
 
+    @Test
+    void inlinesImportedNumericExpressionWithObjectLookups(@TempDir Path directory) throws IOException {
+        var queryUri = importedQuery(
+                directory,
+                """
+                    declare function lib:f($a, $b) {
+                        sqrt(2 * $a.pt * $b.pt * (cosh($a.eta - $b.eta) - cos($a.phi - $b.phi)))
+                    };
+                    """);
+        String query = "import module namespace lib = 'urn:inline' at 'lib.jq'; "
+                + "lib:f({'pt': 1, 'eta': 0, 'phi': 0}, {'pt': 1, 'eta': 0, 'phi': 0})";
+        assertFalse(containsImportedCall(query, queryUri));
+        assertEquals(
+                0.0,
+                new Rumble(RumbleConfiguration.defaultConfiguration())
+                        .runQuery(query, queryUri)
+                        .getAsList()
+                        .get(0)
+                        .getDoubleValue());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "declare function lib:f($a, $b) { default-collation() };",
+                "declare function lib:f($a, $b) { format-number($a, '0.0') };",
+                "declare function lib:f($a, $b) { position() };",
+                "declare variable $lib:offset := 3; declare function lib:f($a, $b) { $a + $lib:offset };",
+                "declare function lib:g($a) { $a }; declare function lib:f($a, $b) { lib:g($a) };"
+            })
+    void retainsImportedCallWhenItsContextIndependenceIsUnknown(String library, @TempDir Path directory)
+            throws IOException {
+        URI queryUri = importedQuery(directory, library);
+        String query = "import module namespace lib = 'urn:inline' at 'lib.jq'; lib:f(1, 2)";
+        assertTrue(containsImportedCall(query, queryUri));
+    }
+
+    private static URI importedQuery(Path directory, String library) throws IOException {
+        Files.writeString(directory.resolve("lib.jq"), "module namespace lib = 'urn:inline';\n" + library);
+        return directory.resolve("main.jq").toUri();
+    }
+
+    private static boolean containsImportedCall(String query, URI queryUri) {
+        return containsCall(query, queryUri, new Name("urn:inline", "lib", "f"));
+    }
+
     private static boolean containsCall(String query) {
-        Node module = CompilationPipeline.compileMainModule(
+        return containsCall(query, QUERY_URI, null);
+    }
+
+    private static boolean containsCall(String query, URI queryUri, Name target) {
+        MainModule module = CompilationPipeline.compileMainModule(
                 query,
-                QUERY_URI,
+                queryUri,
                 new CompilationConfiguration(RumbleConfiguration.defaultConfiguration()),
                 ExternalBindings.empty());
         return new AbstractNodeVisitor<Boolean>() {
             @Override
             protected Boolean defaultAction(Node node, Boolean found) {
-                return found || node instanceof FunctionCallExpression || visitDescendants(node, false);
+                return found
+                        || (node instanceof FunctionCallExpression call
+                                && (target == null || target.equals(call.getFunctionName())))
+                        || visitDescendants(node, false);
             }
-        }.visit(module, false);
+        }.visit(module.getProgram(), false);
     }
 }

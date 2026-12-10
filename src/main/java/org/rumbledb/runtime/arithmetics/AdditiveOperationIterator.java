@@ -359,18 +359,19 @@ public class AdditiveOperationIterator extends AbstractAtMostOneItemRuntimePlan 
 
     @Override
     public NativeClauseContext generateNativeQuery(NativeClauseContext nativeClauseContext) {
+        // SQL addition and subtraction propagate NULL for empty optional operands.
         NativeClauseContext leftResult = NativeQueryRuntimePlan.generate(this.leftIterator, nativeClauseContext);
         if (leftResult == NativeClauseContext.NoNativeQuery) {
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!leftResult.getResultingType().getArity().equals(Arity.One)) {
+        if (!leftResult.getResultingType().getArity().isSubtypeOf(Arity.OneOrZero)) {
             return NativeClauseContext.NoNativeQuery;
         }
         NativeClauseContext rightResult = NativeQueryRuntimePlan.generate(this.rightIterator, nativeClauseContext);
         if (rightResult == NativeClauseContext.NoNativeQuery) {
             return NativeClauseContext.NoNativeQuery;
         }
-        if (!rightResult.getResultingType().getArity().equals(Arity.One)) {
+        if (!rightResult.getResultingType().getArity().isSubtypeOf(Arity.OneOrZero)) {
             return NativeClauseContext.NoNativeQuery;
         }
         ItemType resultType;
@@ -400,7 +401,10 @@ public class AdditiveOperationIterator extends AbstractAtMostOneItemRuntimePlan 
                 leftQuery = "(CAST (" + leftQuery + " AS FLOAT))";
             }
             resultType = BuiltinTypesCatalogue.floatItem;
-        } else if (leftResult.hasExactNumericOutput() || rightResult.hasExactNumericOutput()) {
+        } else if (leftResult.hasExactNumericOutput()
+                || rightResult.hasExactNumericOutput()
+                || leftResult.getResultingType().getArity() != Arity.One
+                || rightResult.getResultingType().getArity() != Arity.One) {
             // Spark's fixed precision arithmetic can overflow or round exact JSONiq numbers.
             return NativeClauseContext.NoNativeQuery;
         } else if (leftResult.getResultingType().isSubtypeOf(SequenceType.createSequenceType("integer?"))

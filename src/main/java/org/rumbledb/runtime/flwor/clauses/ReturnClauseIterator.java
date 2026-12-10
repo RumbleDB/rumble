@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 import org.apache.spark.api.java.JavaRDD;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
 
@@ -518,17 +519,26 @@ public class ReturnClauseIterator extends ItemRuntimePlan
         } else {
             resultType = expressionContext.getResultingType();
         }
-        nativeClauseContext.setInputSchema(nativeClauseContext
-                .getInputSchema()
-                .add(
-                        resultColumnName,
-                        TypeMappings.getDataFrameDataTypeFromItemType(
-                                expressionContext.getResultingType().getItemType(), this.getRuntimeStaticContext())));
+        DataType resultPhysicalType = expressionContext.getOutputSchema();
+        boolean expressionIsSequence = SequenceType.Arity.OneOrMore.isSubtypeOf(
+                expressionContext.getResultingType().getArity());
+        if (resultPhysicalType == null) {
+            resultPhysicalType = TypeMappings.getDataFrameDataTypeFromItemType(
+                    expressionContext.getResultingType().getItemType(), this.getRuntimeStaticContext());
+            if (expressionIsSequence) {
+                resultPhysicalType = DataTypes.createArrayType(resultPhysicalType);
+            }
+        }
+        if (childContext.isExplodedView() && !expressionIsSequence) {
+            resultPhysicalType = DataTypes.createArrayType(resultPhysicalType);
+        }
+        nativeClauseContext.setInputSchema(
+                nativeClauseContext.getInputSchema().add(resultColumnName, resultPhysicalType));
         nativeClauseContext.setView(resultingQuery);
-        resultColumnName = "`" + resultColumnName + "`";
-        NativeClauseContext result = new NativeClauseContext(nativeClauseContext, resultColumnName, resultType);
-        result.setOutputSchema(
-                nativeClauseContext.getInputSchema().apply(resultColumnName).dataType());
+        String resultColumnSql = FlworDataFrameUtils.quoteIdentifier(
+                resultColumnName, getConfiguration().runtime().escapeBackticks());
+        NativeClauseContext result = new NativeClauseContext(nativeClauseContext, resultColumnSql, resultType);
+        result.setOutputSchema(resultPhysicalType);
         return result;
     }
 

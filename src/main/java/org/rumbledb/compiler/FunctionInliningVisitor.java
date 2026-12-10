@@ -17,25 +17,38 @@ package org.rumbledb.compiler;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
+import org.rumbledb.context.BuiltinFunctionCatalogue;
 import org.rumbledb.context.Name;
+import org.rumbledb.context.StaticContext;
 import org.rumbledb.expressions.Expression;
 import org.rumbledb.expressions.Node;
+import org.rumbledb.expressions.arithmetic.AdditiveExpression;
+import org.rumbledb.expressions.arithmetic.MultiplicativeExpression;
+import org.rumbledb.expressions.arithmetic.UnaryExpression;
 import org.rumbledb.expressions.flowr.Clause;
 import org.rumbledb.expressions.flowr.FlworExpression;
 import org.rumbledb.expressions.flowr.LetClause;
 import org.rumbledb.expressions.flowr.ReturnClause;
 import org.rumbledb.expressions.flowr.SimpleMapExpression;
 import org.rumbledb.expressions.module.FunctionDeclaration;
+import org.rumbledb.expressions.module.LibraryModule;
 import org.rumbledb.expressions.module.MainModule;
 import org.rumbledb.expressions.module.Prolog;
 import org.rumbledb.expressions.postfix.FilterExpression;
+import org.rumbledb.expressions.postfix.ObjectLookupExpression;
+import org.rumbledb.expressions.primary.BooleanLiteralExpression;
+import org.rumbledb.expressions.primary.DecimalLiteralExpression;
+import org.rumbledb.expressions.primary.DoubleLiteralExpression;
 import org.rumbledb.expressions.primary.FunctionCallExpression;
 import org.rumbledb.expressions.primary.InlineFunctionExpression;
+import org.rumbledb.expressions.primary.IntegerLiteralExpression;
+import org.rumbledb.expressions.primary.NullLiteralExpression;
+import org.rumbledb.expressions.primary.StringLiteralExpression;
 import org.rumbledb.expressions.primary.VariableReferenceExpression;
 import org.rumbledb.expressions.scripting.Program;
-import org.rumbledb.expressions.scripting.statement.StatementsAndOptionalExpr;
 import org.rumbledb.expressions.typing.FunctionArgumentConversionExpression;
 import org.rumbledb.expressions.update.AppendExpression;
 import org.rumbledb.expressions.update.CreateCollectionExpression;
@@ -51,28 +64,94 @@ import org.rumbledb.expressions.update.ReplaceExpression;
 import org.rumbledb.expressions.update.TransformExpression;
 import org.rumbledb.expressions.update.TruncateCollectionExpression;
 import org.rumbledb.expressions.xml.SlashExpr;
+import org.rumbledb.types.BuiltinTypesCatalogue;
 import org.rumbledb.types.SequenceType;
 
 import static org.rumbledb.expressions.module.Prolog.getFunctionDeclarationFromProlog;
 
 public class FunctionInliningVisitor extends CloneVisitor {
 
-    private Prolog prolog;
+    private static final Set<String> CONTEXT_INDEPENDENT_MATH = Set.of(
+            "pi", "exp", "exp10", "log", "log10", "pow", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2");
 
+    private static final Set<String> CONTEXT_INDEPENDENT_HYPERBOLIC = Set.of("cosh", "sinh", "tanh");
+
+    private Prolog prolog;
+    private StaticContext mainContext;
     private boolean mayHaveFocus;
 
-    private boolean isImportedFunction(Prolog prolog, FunctionDeclaration target) {
-        for (var module : prolog.getImportedModules()) {
-            if (module.getProlog().getFunctionDeclarations().contains(target)) {
-                // Rebuilding an imported body in the caller's context loses module-local
-                // namespaces, collations, decimal formats and other static settings.
-                return true;
-            }
-            if (isImportedFunction(module.getProlog(), target)) {
-                return true;
+    private boolean canInlineImportedFunction(FunctionDeclaration declaration, InlineFunctionExpression function) {
+        // Only directly imported declarations are candidates. Transitive lookup can see declarations that the
+        // caller's static context does not expose.
+        for (LibraryModule library : this.prolog.getImportedModules()) {
+            Prolog libraryProlog = library.getProlog();
+            if (libraryProlog.getFunctionDeclarations().contains(declaration)) {
+                StaticContext libraryContext =
+                        libraryProlog.getDeclarationContext(declaration, library.getStaticContext());
+                return isContextIndependent(function, libraryContext);
             }
         }
         return false;
+    }
+
+    private boolean isContextIndependent(InlineFunctionExpression function, StaticContext libraryContext) {
+        // An inlined body is rebuilt in the caller's static context. Admit only forms with known semantics there.
+        return this.mainContext.getQueryLanguage() == libraryContext.getQueryLanguage()
+                && !function.isExternal()
+                && (function.getAnnotations() == null
+                        || function.getAnnotations().isEmpty())
+                && function.getParams().values().stream().allMatch(FunctionInliningVisitor::isContextIndependentType)
+                && isContextIndependentType(function.getReturnType())
+                && function.getBody().getStatements().isEmpty()
+                && isContextIndependent(
+                        function.getBody().getExpression(), function.getParams().keySet(), libraryContext);
+    }
+
+    private static boolean isContextIndependentType(SequenceType type) {
+        var itemType = type.getItemType();
+        return itemType == BuiltinTypesCatalogue.item
+                || itemType == BuiltinTypesCatalogue.objectItem
+                || itemType == BuiltinTypesCatalogue.arrayItem
+                || itemType == BuiltinTypesCatalogue.stringItem
+                || itemType == BuiltinTypesCatalogue.booleanItem
+                || BuiltinTypesCatalogue.getBuiltinItemTypes().stream()
+                        .anyMatch(builtin -> builtin == itemType && builtin.isNumeric());
+    }
+
+    private boolean isContextIndependent(Node node, Set<Name> parameters, StaticContext libraryContext) {
+        if (node instanceof VariableReferenceExpression reference) {
+            return parameters.contains(reference.getVariableName());
+        }
+        if (node instanceof FunctionCallExpression call) {
+            if (call.isPartialApplication()
+                    || getFunctionDeclarationFromProlog(this.prolog, call.getFunctionIdentifier()) != null) {
+                return false;
+            }
+            var builtin = BuiltinFunctionCatalogue.getBuiltinFunction(call.getFunctionIdentifier(), libraryContext);
+            if (builtin == null) {
+                return false;
+            }
+            Name name = builtin.getIdentifier().getName();
+            boolean knownMath =
+                    Name.MATH_NS.equals(name.getNamespace()) && CONTEXT_INDEPENDENT_MATH.contains(name.getLocalName());
+            boolean hyperbolic = Name.JN_NS.equals(name.getNamespace())
+                    && CONTEXT_INDEPENDENT_HYPERBOLIC.contains(name.getLocalName());
+            if (!knownMath && !hyperbolic) {
+                return false;
+            }
+        } else if (!(node instanceof AdditiveExpression
+                || node instanceof MultiplicativeExpression
+                || node instanceof UnaryExpression
+                || node instanceof ObjectLookupExpression
+                || node instanceof IntegerLiteralExpression
+                || node instanceof DecimalLiteralExpression
+                || node instanceof DoubleLiteralExpression
+                || node instanceof StringLiteralExpression
+                || node instanceof BooleanLiteralExpression
+                || node instanceof NullLiteralExpression)) {
+            return false;
+        }
+        return node.getChildren().stream().allMatch(child -> isContextIndependent(child, parameters, libraryContext));
     }
 
     private boolean isVariableReferenced(Node expression, Name name) {
@@ -148,6 +227,7 @@ public class FunctionInliningVisitor extends CloneVisitor {
     @Override
     public Node visitMainModule(MainModule mainModule, Node argument) {
         this.prolog = mainModule.getProlog();
+        this.mainContext = mainModule.getStaticContext();
         this.mayHaveFocus = this.prolog.hasContextItemDeclaration();
         MainModule result = new MainModule(
                 mainModule.getProlog(),
@@ -213,14 +293,17 @@ public class FunctionInliningVisitor extends CloneVisitor {
     public Node visitFunctionCall(FunctionCallExpression expression, Node argument) {
         FunctionDeclaration targetFunction =
                 getFunctionDeclarationFromProlog(this.prolog, expression.getFunctionIdentifier());
+        InlineFunctionExpression inlineFunction =
+                targetFunction == null ? null : (InlineFunctionExpression) targetFunction.getExpression();
+        boolean imported =
+                targetFunction != null && !this.prolog.getFunctionDeclarations().contains(targetFunction);
         if (this.mayHaveFocus
                 || expression.isPartialApplication()
-                || targetFunction == null
-                // Imported function bodies must retain their module's static settings.
-                || isImportedFunction(this.prolog, targetFunction)
+                || inlineFunction == null
                 || targetFunction.isRecursive()
-                || targetFunction.getExpression().isSequential()
-                || ((InlineFunctionExpression) targetFunction.getExpression()).hasExitStatement()
+                || inlineFunction.isSequential()
+                || inlineFunction.hasExitStatement()
+                || (imported && !canInlineImportedFunction(targetFunction, inlineFunction))
                 || expression.getArguments().stream().anyMatch(arg -> arg != null && mayBeUpdating(arg))) {
             List<Expression> arguments = new ArrayList<>();
             for (Expression arg : expression.getArguments()) {
@@ -231,8 +314,9 @@ public class FunctionInliningVisitor extends CloneVisitor {
             result.setStaticSequenceType(expression.getStaticSequenceType());
             return result;
         }
-        InlineFunctionExpression inlineFunction = (InlineFunctionExpression) targetFunction.getExpression();
-        StatementsAndOptionalExpr body = (StatementsAndOptionalExpr) visit(inlineFunction.getBody(), argument);
+        // The approved imported subset has no statements. Expose the expression directly to native SQL planning.
+        Expression body = (Expression)
+                visit(imported ? inlineFunction.getBody().getExpression() : inlineFunction.getBody(), argument);
         List<Name> paramNames = new ArrayList<>(inlineFunction.getParams().keySet());
         if (expression.getArguments().isEmpty()) {
             if (inlineFunction.getReturnType() != null) {

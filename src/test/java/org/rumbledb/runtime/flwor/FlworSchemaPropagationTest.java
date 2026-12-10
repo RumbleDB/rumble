@@ -34,6 +34,7 @@ import org.rumbledb.config.RumbleConfiguration;
 import org.rumbledb.context.*;
 import org.rumbledb.exceptions.ExceptionMetadata;
 import org.rumbledb.expressions.ExecutionMode;
+import org.rumbledb.expressions.arithmetic.MultiplicativeExpression.MultiplicativeOperator;
 import org.rumbledb.expressions.comparison.ComparisonExpression.ComparisonOperator;
 import org.rumbledb.expressions.flowr.FLWOR_CLAUSES;
 import org.rumbledb.expressions.flowr.OrderByClauseSortingKey;
@@ -41,6 +42,7 @@ import org.rumbledb.items.ItemFactory;
 import org.rumbledb.runtime.ConstantRuntimeIterator;
 import org.rumbledb.runtime.TupleRuntimePlan;
 import org.rumbledb.runtime.arithmetics.AdditiveOperationIterator;
+import org.rumbledb.runtime.arithmetics.MultiplicativeOperationIterator;
 import org.rumbledb.runtime.control.AtMostOneItemIfRuntimeIterator;
 import org.rumbledb.runtime.cursor.Cursor;
 import org.rumbledb.runtime.flwor.clauses.*;
@@ -594,6 +596,115 @@ class FlworSchemaPropagationTest {
         assertNotNull(result);
         assertEquals(1, result.count());
         assertEquals(7, result.first().getInt(0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"mul, 6", "add, 5", "sub, -1", "div, 0.6666667"})
+    void nativeArithmeticPropagatesMissingOptionalOperands(String operator, float expected) {
+        var config = RumbleConfiguration.defaultConfiguration();
+        var operand = context(config, ExecutionMode.LOCAL, "float?");
+        var rows = spark.sql("SELECT CAST(x AS FLOAT) AS x, CAST(y AS FLOAT) AS y FROM VALUES "
+                + "(2, 3), (NULL, 3), (2, NULL), (NULL, NULL) AS operands(x, y)");
+        var bindings = new FLWORSchema();
+        bindings.replaceVariable(X, operand.getStaticType(), FlworDataFrameUtils.getColumnBindings(X, rows.schema()));
+        bindings.replaceVariable(Y, operand.getStaticType(), FlworDataFrameUtils.getColumnBindings(Y, rows.schema()));
+        var dynamic = new DynamicContext(config);
+        var nativeContext = new NativeClauseContext(FLWOR_CLAUSES.RETURN, rows.schema(), dynamic, bindings);
+        var left = new AtMostOneItemVariableReferenceIterator(X, operand);
+        var right = new AtMostOneItemVariableReferenceIterator(Y, operand);
+        var arithmetic =
+                switch (operator) {
+                    case "mul" -> new MultiplicativeOperationIterator(left, right, MultiplicativeOperator.MUL, operand);
+                    case "div" -> new MultiplicativeOperationIterator(left, right, MultiplicativeOperator.DIV, operand);
+                    default -> new AdditiveOperationIterator(left, right, operator.equals("sub"), operand);
+                };
+
+        var translation = arithmetic.generateNativeQuery(nativeContext);
+        assertEquals(operand.getStaticType(), translation.getResultingType());
+        var sqlRows = rows.selectExpr(translation.getResultingQuery()).collectAsList();
+        assertEquals(3, sqlRows.stream().filter(row -> row.isNullAt(0)).count());
+        assertEquals(
+                List.of(expected),
+                sqlRows.stream()
+                        .filter(row -> !row.isNullAt(0))
+                        .map(row -> row.getFloat(0))
+                        .toList());
+
+        var result = ReturnClauseIterator.tryNativeQuery(rows, arithmetic, rows.schema(), bindings, dynamic);
+        assertNotNull(result);
+        assertEquals(1, result.count());
+        assertEquals(expected, result.first().getFloat(0));
+    }
+
+    @Test
+    void nativeCorrelatedReturnExposesTheOptionalArithmeticColumn() {
+        var config = RumbleConfiguration.defaultConfiguration();
+        var operand = context(config, ExecutionMode.LOCAL, "float?");
+        var rows = spark.sql("SELECT CAST(6 AS FLOAT) AS x UNION ALL SELECT CAST(NULL AS FLOAT)");
+        var bindings = new FLWORSchema();
+        bindings.replaceVariable(X, operand.getStaticType(), FlworDataFrameUtils.getColumnBindings(X, rows.schema()));
+        var scope = new NativeClauseContext(FLWOR_CLAUSES.LET, rows.schema(), new DynamicContext(config), bindings);
+        scope.setView(FlworDataFrameUtils.createTempView(rows));
+
+        var difference = new AdditiveOperationIterator(
+                new AtMostOneItemVariableReferenceIterator(X, operand),
+                new IntegerRuntimeIterator("1", context(config, ExecutionMode.LOCAL, "integer")),
+                true,
+                operand);
+        var nestedLet = new LetClauseIterator(null, Y, operand.getStaticType(), difference, operand);
+        var nestedReturn =
+                new ReturnClauseIterator(nestedLet, new AtMostOneItemVariableReferenceIterator(Y, operand), operand);
+        var translation = nestedReturn.generateNativeQuery(scope);
+        assertEquals(operand.getStaticType(), translation.getResultingType());
+        assertEquals(DataTypes.FloatType, translation.getOutputSchema());
+
+        var result = spark.sql("SELECT " + translation.getResultingQuery() + " FROM (" + translation.getView() + ")")
+                .collectAsList();
+        assertEquals(1, result.stream().filter(row -> row.isNullAt(0)).count());
+        assertEquals(
+                List.of(5f),
+                result.stream()
+                        .filter(row -> !row.isNullAt(0))
+                        .map(row -> row.getFloat(0))
+                        .toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"float", "double"})
+    void nativeFloatingPointDivisionPreservesZeroDivisorSemantics(String type) {
+        var config = RumbleConfiguration.defaultConfiguration();
+        var operand = context(config, ExecutionMode.LOCAL, type + "?");
+        var rows = spark.sql(("SELECT id, CAST(x AS %1$s) AS x, CAST(y AS %1$s) AS y FROM VALUES "
+                        + "(0, '6', '0.0'), (1, '6', '-0.0'), (2, '-6', '-0.0'), (3, '0.0', '0.0'), "
+                        + "(4, 'NaN', '0.0'), (5, NULL, '0.0'), (6, '0.0', '-2') AS operands(id, x, y)")
+                .formatted(type));
+        var bindings = new FLWORSchema();
+        bindings.replaceVariable(X, operand.getStaticType(), FlworDataFrameUtils.getColumnBindings(X, rows.schema()));
+        bindings.replaceVariable(Y, operand.getStaticType(), FlworDataFrameUtils.getColumnBindings(Y, rows.schema()));
+        var nativeContext =
+                new NativeClauseContext(FLWOR_CLAUSES.RETURN, rows.schema(), new DynamicContext(config), bindings);
+        var division = new MultiplicativeOperationIterator(
+                new AtMostOneItemVariableReferenceIterator(X, operand),
+                new AtMostOneItemVariableReferenceIterator(Y, operand),
+                MultiplicativeOperator.DIV,
+                operand);
+
+        var translation = division.generateNativeQuery(nativeContext);
+        var result = rows.selectExpr("id", translation.getResultingQuery() + " AS quotient");
+        assertEquals(type, result.schema().apply("quotient").dataType().typeName());
+        var values = result.orderBy("id").collectAsList().stream()
+                .map(row -> row.isNullAt(1) ? null : ((Number) row.get(1)).doubleValue())
+                .toList();
+        assertEquals(
+                Arrays.asList(
+                        Double.POSITIVE_INFINITY,
+                        Double.NEGATIVE_INFINITY,
+                        Double.POSITIVE_INFINITY,
+                        Double.NaN,
+                        Double.NaN,
+                        null,
+                        -0.0d),
+                values);
     }
 
     @Test
